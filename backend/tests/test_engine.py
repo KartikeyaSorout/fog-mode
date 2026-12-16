@@ -156,6 +156,22 @@ class FogModeEngineTests(unittest.TestCase):
         self.assertGreater(tmax, tmin)
         self.assertIn("nizamuddin", regime.lower())
 
+    def test_ota_fare_comparison_and_redirect_links(self) -> None:
+        from fog_core.fare_compare import build_ota_comparison
+
+        train_cmp = build_ota_comparison("train", "12002", "NDLS", "JP", 850, self.now.isoformat())
+        providers = {o["provider"]: o for o in train_cmp["offers"]}
+        for expected in ("IRCTC", "EaseMyTrip", "MakeMyTrip", "Goibibo", "ixigo", "ConfirmTkt"):
+            self.assertIn(expected, providers)
+            self.assertTrue(providers[expected]["redirect_url"].startswith("https://"))
+        self.assertEqual(train_cmp["lowest_total_inr"], train_cmp["offers"][0]["total_inr"])
+
+        bus_cmp = build_ota_comparison("bus", "ZING-1", "NDLS", "Chandigarh", 1080, self.now.isoformat(), "ISBT Kashmiri Gate")
+        bus_providers = {o["provider"]: o for o in bus_cmp["offers"]}
+        for expected in ("redBus", "AbhiBus", "EaseMyTrip Bus", "MakeMyTrip Bus", "Goibibo Bus", "Paytm Travel"):
+            self.assertIn(expected, bus_providers)
+            self.assertTrue(bus_providers[expected]["redirect_url"].startswith("https://"))
+
 
 if __name__ == "__main__":
     unittest.main()

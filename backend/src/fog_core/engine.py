@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from .fare_compare import build_ota_comparison
 from .models import (
     ActionRecommendation,
     BackupOption,
@@ -292,11 +293,29 @@ def evaluate_backups(
             item = b.to_dict()
             item["recommended_safety"] = "DIRECT_ORIGIN" if is_direct else "SAFE_POST_P90"
             item["minutes_after_p90"] = int((dep - safe_cutoff).total_seconds() // 60)
+            item["ota_comparison"] = build_ota_comparison(
+                mode=b.mode,
+                service_id=b.service_id,
+                from_code=b.origin_hub,
+                to_city_or_code=b.dest_city,
+                base_fare_inr=b.fare_inr,
+                dep_iso=b.departure_iso,
+                from_hub=b.origin_hub,
+            )
             viable.append(item)
         elif dep >= risky_cutoff and dep < safe_cutoff:
             item = b.to_dict()
             item["recommended_safety"] = "RISKY_POST_P50"
             item["minutes_after_p90"] = int((dep - safe_cutoff).total_seconds() // 60)
+            item["ota_comparison"] = build_ota_comparison(
+                mode=b.mode,
+                service_id=b.service_id,
+                from_code=b.origin_hub,
+                to_city_or_code=b.dest_city,
+                base_fare_inr=b.fare_inr,
+                dep_iso=b.departure_iso,
+                from_hub=b.origin_hub,
+            )
             viable.append(item)
 
     safe_options = [v for v in viable if v["recommended_safety"] in ("SAFE_POST_P90", "DIRECT_ORIGIN")]

@@ -28,6 +28,10 @@ export const api = {
   getTrainStops: (trainNo) => req(`/catalog/trains/${encodeURIComponent(trainNo)}`),
   getConnections: (fromStn, toStn = '') =>
     req(`/catalog/connections?from_station=${encodeURIComponent(fromStn)}&to_station=${encodeURIComponent(toStn)}`),
+  compareFares: ({ from_station, to_station, to_city = '', mode = 'train', travel_class = '3A', date = '' }) =>
+    req(
+      `/compare/fares?from_station=${encodeURIComponent(from_station)}&to_station=${encodeURIComponent(to_station)}&to_city=${encodeURIComponent(to_city)}&mode=${encodeURIComponent(mode)}&travel_class=${encodeURIComponent(travel_class)}&date=${encodeURIComponent(date)}`
+    ),
   getLiveSyncConfig: () => req('/live-sync/config'),
   saveLiveSyncConfig: (payload) =>
     req('/live-sync/config', { method: 'POST', body: JSON.stringify(payload) }),

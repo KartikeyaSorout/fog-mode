@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   Bell,
   Bus,
   CheckCircle2,
   ChevronDown,
   CloudFog,
+  ExternalLink,
   MessageSquare,
   Plus,
   Radio,
@@ -20,6 +22,7 @@ import MarginTimeline from './components/MarginTimeline';
 import FogDirector from './components/FogDirector';
 import CustomTripModal from './components/CustomTripModal';
 import AwsTelemetryDrawer from './components/AwsTelemetryDrawer';
+import CompareFaresModal from './components/CompareFaresModal';
 
 function fmtTime(iso) {
   if (!iso) return '--:--';
@@ -124,8 +127,11 @@ export default function App() {
   const [showMath, setShowMath] = useState(false);
   const [routeStops, setRouteStops] = useState([]);
   const [pickedBackup, setPickedBackup] = useState(null);
+  const [tripFilter, setTripFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareBackup, setCompareBackup] = useState(null);
 
   const refreshTelemetry = async () => {
     try {
@@ -202,7 +208,21 @@ export default function App() {
     setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 5000);
   };
 
+  const SCENARIO_TITLES = {
+    silent_fog_trap: 'Silent Fog Blackout (CNB-TDL)',
+    dont_panic_recover: "Don't Panic-Book (Two-Sided Fog)",
+    burn_rate_cliff: 'Seat Burn-Rate Cliff (Train Dump)',
+    preboard_tdr_rescue: 'Pre-Boarding >3h TDR Rescue',
+  };
+
   const handleLaunchScenario = async (scenarioId) => {
+    const existing = trips.find((t) => t.title === SCENARIO_TITLES[scenarioId]);
+    if (existing) {
+      setSelectedId(existing.trip_id);
+      setPickedBackup(null);
+      showToast(`Switched to "${existing.title}"`);
+      return;
+    }
     setBusy(true);
     setPickedBackup(null);
     setError('');
@@ -214,6 +234,21 @@ export default function App() {
       refreshTelemetry();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearExtraTrips = async () => {
+    if (trips.length <= 2) return;
+    setBusy(true);
+    try {
+      const keep = new Set([selectedTrip?.trip_id, trips[0]?.trip_id].filter(Boolean));
+      const toDelete = trips.filter((t) => !keep.has(t.trip_id));
+      await Promise.all(toDelete.map((t) => api.deleteTrip(t.trip_id).catch(() => {})));
+      setTrips((prev) => prev.filter((t) => keep.has(t.trip_id)));
+      showToast(`Cleared ${toDelete.length} older trip(s).`);
+      refreshTelemetry();
     } finally {
       setBusy(false);
     }
@@ -355,14 +390,26 @@ export default function App() {
           </nav>
 
           {/* Right Actions */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCompareBackup(null);
+                setCompareOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <ArrowUpDown className="h-4 w-4 text-emerald-700" />
+              <span className="hidden sm:inline">Compare Fares</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
                 refreshTelemetry();
                 setDrawerOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
             >
               <Radio className="h-4 w-4 text-blue-600" />
               <span className="hidden sm:inline">My Alerts</span>
@@ -371,7 +418,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-95 sm:text-sm"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-95 sm:text-sm"
             >
               <Plus className="h-4 w-4" />
               <span>Check My Trip</span>
@@ -382,21 +429,58 @@ export default function App() {
 
       {/* Main Content */}
       <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 md:px-8 lg:flex-row">
-        {/* Left Sidebar: My Trips */}
-        <aside className="w-full shrink-0 lg:w-72">
+        {/* Left Sidebar: My Trips (sticky & independently scrollable so main page never gets blank space) */}
+        <aside className="w-full shrink-0 lg:sticky lg:top-24 lg:w-72 lg:self-start">
           <div className="rounded-[20px] border border-slate-200/70 bg-[#EEF2F9] p-4">
-            <div className="mb-3 flex items-center justify-between px-1">
+            <div className="mb-3 flex items-center justify-between gap-2 px-1">
               <div>
                 <h2 className="font-display text-base font-bold text-slate-900">My Trips</h2>
                 <p className="text-xs text-slate-500">Live connection watch</p>
               </div>
-              <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 shadow-sm">
-                {trips.length} Active
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 shadow-sm">
+                  {trips.length} Active
+                </span>
+                {trips.length > 4 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleClearExtraTrips}
+                    className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 hover:text-rose-600 shadow-sm"
+                    title="Keep current trip and remove older ones"
+                  >
+                    Clean up
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-col gap-2.5">
-              {trips.map((tr) => {
+            {trips.length > 4 && (
+              <div className="mb-2.5">
+                <input
+                  id="trip-sidebar-filter"
+                  name="trip_filter"
+                  aria-label="Filter your trips"
+                  value={tripFilter}
+                  onChange={(e) => setTripFilter(e.target.value)}
+                  placeholder="Filter by train or city..."
+                  className="h-8 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div className="flex max-h-[320px] flex-col gap-2.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-16rem)]">
+              {trips
+                .filter((tr) => {
+                  const q = tripFilter.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (tr.title || '').toLowerCase().includes(q) ||
+                    (tr.train?.train_no || '').toLowerCase().includes(q) ||
+                    (tr.leg2?.destination_city || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((tr) => {
                 const badge = getFriendlyBadge(tr.evaluation);
                 const active = selectedTrip?.trip_id === tr.trip_id;
                 return (
@@ -748,16 +832,45 @@ export default function App() {
                               </span>
                             </span>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPickedBackup(b.service_id);
-                                showToast(`Shortlisted ${b.service_id} (${fmtTime(b.departure_iso)}) — Rs.${b.fare_inr}`);
-                              }}
-                              className="text-sm font-semibold text-blue-600 hover:underline"
-                            >
-                              {isPicked ? 'Shortlisted' : 'Select'}
-                            </button>
+                            <div className="flex items-center gap-2">
+                              {b.ota_comparison && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCompareBackup(b);
+                                    setCompareOpen(true);
+                                  }}
+                                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                >
+                                  Compare 6 Sites
+                                </button>
+                              )}
+                              {b.ota_comparison?.best_redirect_url ? (
+                                <a
+                                  href={b.ota_comparison.best_redirect_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => setPickedBackup(b.service_id)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700"
+                                >
+                                  <span>
+                                    Rs.{b.ota_comparison.lowest_total_inr} on {b.ota_comparison.best_provider}
+                                  </span>
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPickedBackup(b.service_id);
+                                    showToast(`Shortlisted ${b.service_id} (${fmtTime(b.departure_iso)}) — Rs.${b.fare_inr}`);
+                                  }}
+                                  className="text-sm font-semibold text-blue-600 hover:underline"
+                                >
+                                  {isPicked ? 'Shortlisted' : 'Select'}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
@@ -791,6 +904,14 @@ export default function App() {
         trips={trips}
         onRefresh={refreshTelemetry}
         onSubscribeEmail={(email) => api.subscribeEmail(email)}
+      />
+
+      <CompareFaresModal
+        open={compareOpen}
+        onClose={() => setCompareOpen(false)}
+        initialBackup={compareBackup}
+        defaultFrom={selectedTrip?.train?.interchange_station || 'NDLS'}
+        defaultTo={selectedTrip?.leg2?.destination_city === 'Jaipur' ? 'JP' : 'CDG'}
       />
     </div>
   );

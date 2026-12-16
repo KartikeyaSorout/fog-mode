@@ -13,11 +13,14 @@ from fog_core.catalog import (
     build_train_telemetry_from_catalog,
     find_connecting_trains,
     get_bus_hubs_for_station,
+    get_station,
     get_train_with_stops,
+    haversine_km,
     search_stations,
     search_trains,
 )
 from fog_core.engine import evaluate_trip, parse_iso
+from fog_core.fare_compare import build_ota_comparison, estimate_train_base_fare
 from fog_core.live_sync import sync_train_with_catalog
 from fog_core.models import BackupOption, CorridorProbe, Leg2Info, RefundTier, TrainTelemetry
 from fog_core.north_india_data import INTERSTATION_LINKS, IST, STATION_META, build_preset_scenarios
@@ -265,6 +268,91 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 "to_station": tc.upper(),
                 "trains": find_connecting_trains(fc, tc, limit=20),
                 "bus_hubs": get_bus_hubs_for_station(fc),
+            },
+        )
+
+    if method == "GET" and path == "/compare/fares":
+        fc = (qs.get("from_station") or "NDLS").strip().upper()
+        tc = (qs.get("to_station") or "JP").strip().upper()
+        to_city = (qs.get("to_city") or tc).strip()
+        mode = (qs.get("mode") or "train").strip().lower()
+        travel_class = (qs.get("travel_class") or "3A").strip().upper()
+        date_str = (qs.get("date") or datetime.now(IST).strftime("%Y-%m-%d")).strip()
+        dep_iso = f"{date_str}T22:00:00+05:30"
+
+        st1 = get_station(fc)
+        st2 = get_station(tc)
+        dist_km = int(
+            round(
+                haversine_km(
+                    st1.get("lat") if st1 else None,
+                    st1.get("lon") if st1 else None,
+                    st2.get("lat") if st2 else None,
+                    st2.get("lon") if st2 else None,
+                )
+            )
+            or 300
+        )
+        # Rail route is typically ~1.22x straight-line distance
+        rail_dist_km = max(80, int(round(dist_km * 1.22)))
+
+        results: list[dict[str, Any]] = []
+        if mode == "bus":
+            hubs = get_bus_hubs_for_station(fc)
+            hub_name = hubs[0]["hub"] if hubs else fc
+            bus_templates = [
+                ("ZINGBUS-VOLVO", f"Zingbus Maxx Volvo AC ({hub_name} -> {to_city})", "22:30", int(max(450, rail_dist_km * 2.4))),
+                ("STATE-RTC-AC", f"State RTC Goldline Volvo ({hub_name} -> {to_city})", "23:15", int(max(380, rail_dist_km * 2.1))),
+                ("FLIX-SLEEPER", f"FlixBus / NueGo AC Sleeper ({hub_name} -> {to_city})", "23:55", int(max(520, rail_dist_km * 2.7))),
+            ]
+            for sid, sname, dep_t, base in bus_templates:
+                comp = build_ota_comparison("bus", sid, fc, to_city, base, f"{date_str}T{dep_t}:00+05:30", hub_name)
+                results.append(
+                    {
+                        "service_id": sid,
+                        "service_name": sname,
+                        "mode": "bus",
+                        "dep_time": dep_t,
+                        "arr_time": "--:--",
+                        "from_station": hub_name,
+                        "to_station": to_city,
+                        "base_fare_inr": base,
+                        "ota_comparison": comp,
+                    }
+                )
+        else:
+            conns = find_connecting_trains(fc, tc, limit=12)
+            for c in conns:
+                base = estimate_train_base_fare(rail_dist_km, c.get("train_type", "Exp"), travel_class)
+                comp = build_ota_comparison("train", c["number"], fc, tc, base, dep_iso)
+                results.append(
+                    {
+                        "service_id": c["number"],
+                        "service_name": f"{c['number']} {c['name']}",
+                        "train_type": c.get("train_type", "Exp"),
+                        "travel_class": travel_class,
+                        "mode": "train",
+                        "dep_time": (c.get("dep_time") or "")[:5],
+                        "arr_time": (c.get("arr_time") or "")[:5],
+                        "from_station": c.get("dep_station", fc),
+                        "to_station": c.get("arr_station", tc),
+                        "distance_km": rail_dist_km,
+                        "base_fare_inr": base,
+                        "ota_comparison": comp,
+                    }
+                )
+            results.sort(key=lambda r: r["ota_comparison"]["lowest_total_inr"])
+
+        return _resp(
+            200,
+            {
+                "from_station": fc,
+                "to_station": tc,
+                "to_city": to_city,
+                "mode": mode,
+                "travel_class": travel_class,
+                "distance_km": rail_dist_km,
+                "services": results,
             },
         )
 
