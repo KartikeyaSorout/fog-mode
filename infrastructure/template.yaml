@@ -1,0 +1,457 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Fog Mode v2 - Winter Train/Bus Connection Rescue Engine
+  Serverless, ultra-low-cost architecture (<$100 credit safe):
+  DynamoDB (On-Demand + GSI1 + Streams + TTL), EventBridge + Scheduler, 4 Python 3.13 ARM64 Lambdas,
+  SNS Alerts, API Gateway HTTP API, S3 + CloudFront SPA.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: fog-mode
+  CatalogBucket:
+    Type: String
+    Default: fog-mode-artifacts-277492834623-ap-south-1
+  CatalogKey:
+    Type: String
+    Default: catalog/rail_catalog.db.gz
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # 1. DynamoDB Single Table (Canonical Trains, Trips, Probes, Backups, Guardrails)
+  # ---------------------------------------------------------------------------
+  FogModeTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-table"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      TimeToLiveSpecification:
+        AttributeName: TTL
+        Enabled: true
+
+  # ---------------------------------------------------------------------------
+  # 2. Amazon SNS Topic (Email / Push / Transactional Alert Bus)
+  # ---------------------------------------------------------------------------
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${ProjectName}-alerts"
+      DisplayName: "Fog Mode Alert"
+
+  # ---------------------------------------------------------------------------
+  # 3. Alert Dispatcher Lambda (SNS Topic + Guarded 2G SMS)
+  # ---------------------------------------------------------------------------
+  DispatcherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ProjectName}-dispatcher"
+      RetentionInDays: 7
+
+  DispatcherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DispatcherPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt FogModeTable.Arn
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource:
+                  - !Ref AlertsTopic
+                  - "*"
+
+  DispatcherFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: DispatcherLogGroup
+    Properties:
+      FunctionName: !Sub "${ProjectName}-dispatcher"
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: handlers.dispatcher.handler
+      Code: ../backend/src
+      Timeout: 15
+      MemorySize: 256
+      Role: !GetAtt DispatcherRole.Arn
+      Environment:
+        Variables:
+          FOG_TABLE_NAME: !Ref FogModeTable
+          ALERTS_TOPIC_ARN: !Ref AlertsTopic
+
+  # ---------------------------------------------------------------------------
+  # 4. Decision Engine Lambda (DynamoDB Stream + EventBridge Scheduler at())
+  # ---------------------------------------------------------------------------
+  DecisionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ProjectName}-decision"
+      RetentionInDays: 7
+
+  DecisionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DecisionPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource:
+                  - !GetAtt FogModeTable.Arn
+                  - !Sub "${FogModeTable.Arn}/index/*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:DescribeStream
+                  - dynamodb:ListStreams
+                Resource: !GetAtt FogModeTable.StreamArn
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt DispatcherFunction.Arn
+
+  DecisionFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: DecisionLogGroup
+    Properties:
+      FunctionName: !Sub "${ProjectName}-decision"
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: handlers.decision.handler
+      Code: ../backend/src
+      Timeout: 20
+      MemorySize: 256
+      Role: !GetAtt DecisionRole.Arn
+      Environment:
+        Variables:
+          FOG_TABLE_NAME: !Ref FogModeTable
+          DISPATCHER_FN_ARN: !GetAtt DispatcherFunction.Arn
+
+  DecisionStreamMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt FogModeTable.StreamArn
+      FunctionName: !GetAtt DecisionFunction.Arn
+      StartingPosition: LATEST
+      BatchSize: 10
+      MaximumBatchingWindowInSeconds: 1
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"dynamodb":{"NewImage":{"entity_type":{"S":["TRAIN","PROBE","BACKUP_CACHE"]}}}}'
+
+  # ---------------------------------------------------------------------------
+  # 5. EventBridge Scheduler Execution Role (Invokes DecisionFunction at exact cutoffs)
+  # ---------------------------------------------------------------------------
+  SchedulerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeDecision
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt DecisionFunction.Arn
+
+  # ---------------------------------------------------------------------------
+  # 6. Canonical Train Poller Lambda (EventBridge 5-min Schedule)
+  # ---------------------------------------------------------------------------
+  PollerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ProjectName}-poller"
+      RetentionInDays: 7
+
+  PollerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: PollerPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:Scan
+                Resource: !GetAtt FogModeTable.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:aws:s3:::${CatalogBucket}/${CatalogKey}"
+
+  PollerFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: PollerLogGroup
+    Properties:
+      FunctionName: !Sub "${ProjectName}-poller"
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: handlers.poller.handler
+      Code: ../backend/src
+      Timeout: 25
+      MemorySize: 512
+      Role: !GetAtt PollerRole.Arn
+      Environment:
+        Variables:
+          FOG_TABLE_NAME: !Ref FogModeTable
+          CATALOG_BUCKET: !Ref CatalogBucket
+          CATALOG_KEY: !Ref CatalogKey
+
+  PollerScheduleRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${ProjectName}-canonical-poller"
+      Description: "Canonical deduplicated train status poll every 5 minutes"
+      ScheduleExpression: "rate(5 minutes)"
+      State: ENABLED
+      Targets:
+        - Id: PollerTarget
+          Arn: !GetAtt PollerFunction.Arn
+
+  PollerEventPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PollerFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt PollerScheduleRule.Arn
+
+  # ---------------------------------------------------------------------------
+  # 7. HTTP API Lambda + API Gateway v2 HTTP API
+  # ---------------------------------------------------------------------------
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ProjectName}-api"
+      RetentionInDays: 7
+
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: ApiPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource:
+                  - !GetAtt FogModeTable.Arn
+                  - !Sub "${FogModeTable.Arn}/index/*"
+              - Effect: Allow
+                Action:
+                  - sns:Subscribe
+                  - sns:GetTopicAttributes
+                Resource: !Ref AlertsTopic
+              - Effect: Allow
+                Action:
+                  - scheduler:CreateSchedule
+                  - scheduler:DeleteSchedule
+                  - scheduler:ListSchedules
+                Resource: "*"
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt SchedulerExecutionRole.Arn
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt DispatcherFunction.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:aws:s3:::${CatalogBucket}/${CatalogKey}"
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ApiLogGroup
+    Properties:
+      FunctionName: !Sub "${ProjectName}-api"
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: handlers.api.handler
+      Code: ../backend/src
+      Timeout: 25
+      MemorySize: 512
+      Role: !GetAtt ApiRole.Arn
+      Environment:
+        Variables:
+          FOG_TABLE_NAME: !Ref FogModeTable
+          ALERTS_TOPIC_ARN: !Ref AlertsTopic
+          DECISION_FN_ARN: !GetAtt DecisionFunction.Arn
+          DISPATCHER_FN_ARN: !GetAtt DispatcherFunction.Arn
+          SCHEDULER_ROLE_ARN: !GetAtt SchedulerExecutionRole.Arn
+          SCHEDULER_GROUP: default
+          CATALOG_BUCKET: !Ref CatalogBucket
+          CATALOG_KEY: !Ref CatalogKey
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "${ProjectName}-http-api"
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: ["GET", "POST", "DELETE", "OPTIONS"]
+        AllowHeaders: ["Content-Type", "Authorization"]
+
+  HttpApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  HttpApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "ANY /{proxy+}"
+      Target: !Sub "integrations/${HttpApiIntegration}"
+
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: "$default"
+      AutoDeploy: true
+
+  HttpApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*"
+
+  # ---------------------------------------------------------------------------
+  # 8. Frontend Hosting: S3 Static Website Hosting (Zero CloudFront needed)
+  # ---------------------------------------------------------------------------
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-web-${AWS::AccountId}-${AWS::Region}"
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+
+Outputs:
+  ApiEndpoint:
+    Description: Base URL for Fog Mode HTTP API
+    Value: !GetAtt HttpApi.ApiEndpoint
+  FrontendUrl:
+    Description: Public S3 Website URL for Fog Mode Web App
+    Value: !GetAtt FrontendBucket.WebsiteURL
+  FrontendBucketName:
+    Description: S3 Bucket hosting built frontend assets
+    Value: !Ref FrontendBucket
+  DynamoTableName:
+    Description: DynamoDB Table Name
+    Value: !Ref FogModeTable
+  AlertsTopicArn:
+    Description: SNS Topic ARN
+    Value: !Ref AlertsTopic
