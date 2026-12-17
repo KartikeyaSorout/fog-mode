@@ -4,14 +4,20 @@ function toMin(iso) {
   return new Date(iso).getTime() / 60000;
 }
 
-function fmtTime(iso) {
+function fmtTime(iso, showDay = false) {
   if (!iso) return '--:--';
-  return new Date(iso).toLocaleTimeString('en-IN', {
+  const d = new Date(iso);
+  const t = d.toLocaleTimeString('en-IN', {
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
     timeZone: 'Asia/Kolkata',
   });
+  if (!showDay) return t;
+  const fmtDay = (dt) =>
+    dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+  const isoDay = fmtDay(d);
+  return isoDay === fmtDay(new Date()) ? t : `${isoDay}, ${t}`;
 }
 
 export default function MarginTimeline({ evaluation, train, leg2 }) {

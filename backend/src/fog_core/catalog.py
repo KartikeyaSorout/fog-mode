@@ -471,7 +471,7 @@ def search_trains(query: str, limit: int = 50) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         seen: set[str] = set()
         for num in featured_nums:
-            tr = by_num.get(num) or (_STARTER_TRAINS_MAP.get(num) and dict(_STARTER_TRAINS_MAP[num])) or (
+            tr = (_STARTER_TRAINS_MAP.get(num) and dict(_STARTER_TRAINS_MAP[num])) or by_num.get(num) or (
                 _extra_train_to_dict(num, extra_tr[num]) if num in extra_tr else None
             )
             if tr and num not in seen:
@@ -503,12 +503,6 @@ def search_trains(query: str, limit: int = 50) -> list[dict[str, Any]]:
     ).fetchall()
     scored: list[tuple[int, str, dict[str, Any]]] = []
     seen: set[str] = set()
-    for r in rows:
-        d = dict(r)
-        rk = int(d.pop("rank", 3))
-        seen.add(d["number"])
-        scored.append((rk, d["number"], d))
-
     ql = q.lower()
     ql_tokens = [tok for tok in ql.split() if tok]
 
@@ -527,13 +521,20 @@ def search_trains(query: str, limit: int = 50) -> list[dict[str, Any]]:
             return 3
         return None
 
+    # Prefer curated modern IRCTC starter schedules first before older DataMeet SQLite rows
     for num, tr in _STARTER_TRAINS_MAP.items():
-        if num in seen:
-            continue
         rk = _score_candidate(num, tr)
         if rk is not None:
             seen.add(num)
             scored.append((rk, num, dict(tr)))
+
+    for r in rows:
+        d = dict(r)
+        if d["number"] in seen:
+            continue
+        rk = int(d.pop("rank", 3))
+        seen.add(d["number"])
+        scored.append((rk, d["number"], d))
 
     # Search full ~11k extra index (HF 12,935 + RailVaani 4,678) across all non-SQLite trains
     for num, arr in extra_tr.items():
@@ -751,6 +752,15 @@ def get_train_with_stops(train_no: str, include_passing: bool = False) -> dict[s
     tno = (train_no or "").strip()
     if not tno:
         return None
+    # Prefer curated up-to-date IRCTC schedules when available for key flagship trains
+    if tno in _STARTER_TRAINS_MAP and _STARTER_STOPS_BY_TRAIN.get(tno):
+        st_list = [dict(s) for s in _STARTER_STOPS_BY_TRAIN[tno]]
+        return {
+            "train": dict(_STARTER_TRAINS_MAP[tno]),
+            "stops": st_list,
+            "all_stops_count": len(st_list),
+        }
+
     db = get_db()
     tr = db.execute("SELECT * FROM trains WHERE number = ?", (tno,)).fetchone()
     if tr:
@@ -770,14 +780,6 @@ def get_train_with_stops(train_no: str, include_passing: bool = False) -> dict[s
             "train": dict(tr),
             "stops": usable,
             "all_stops_count": len(raw_stops),
-        }
-
-    if tno in _STARTER_TRAINS_MAP:
-        st_list = [dict(s) for s in _STARTER_STOPS_BY_TRAIN.get(tno, [])]
-        return {
-            "train": dict(_STARTER_TRAINS_MAP[tno]),
-            "stops": st_list,
-            "all_stops_count": len(st_list),
         }
 
     extra_tr = _load_extra_index().get("extra_trains") or {}
@@ -860,15 +862,15 @@ def find_connecting_trains(
         """
         rows = db.execute(sql, tuple(fc_list) + order_params + (limit,)).fetchall()
 
-    out = [dict(r) for r in rows]
-    seen = {r["number"] for r in out}
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
 
-    # Include modern Vande Bharat / Amrit Bharat overlay matches not in SQLite
+    # Check curated current-IRCTC starter overlay first so updated times win over stale SQLite
     fc_set = set(fc_list)
     tc_set = set(tc_list)
     for num, st_list in _STARTER_STOPS_BY_TRAIN.items():
-        if num in seen or len(out) >= limit:
-            continue
+        if len(out) >= limit:
+            break
         tr = _STARTER_TRAINS_MAP[num]
         s1_idx = next((i for i, s in enumerate(st_list) if s["station_code"] in fc_set and s.get("departure")), None)
         if s1_idx is None:
@@ -899,6 +901,12 @@ def find_connecting_trains(
             }
         )
         seen.add(num)
+
+    for r in rows:
+        d = dict(r)
+        if d["number"] not in seen and len(out) < limit:
+            out.append(d)
+            seen.add(d["number"])
 
     # Also check direct OD matches from extra_trains_index (helps Lambda when S3 DB has base 5.2k trains)
     if len(out) < limit:
@@ -1045,7 +1053,8 @@ def build_train_telemetry_from_catalog(
 
     raw_arr = i_stop["arrival"] or i_stop["departure"] or tr["arrival"] or "22:00:00"
     sched_arr = _hhmmss_to_dt(now_ist, raw_arr, 0)
-    if sched_arr <= now_ist - timedelta(minutes=30):
+    # Keep today's run if delayed train hasn't passed its expected delayed arrival yet
+    if sched_arr + timedelta(minutes=max(30, int(reported_delay_min) + 15)) <= now_ist:
         sched_arr += timedelta(days=1)
 
     b_day = int(b_stop.get("day") or 1)

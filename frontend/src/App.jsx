@@ -48,14 +48,20 @@ function inferDestCode(cityOrCode) {
   return map[up] || (up.length <= 5 ? up : raw);
 }
 
-function fmtTime(iso) {
+function fmtTime(iso, showDay = false) {
   if (!iso) return '--:--';
-  return new Date(iso).toLocaleTimeString('en-IN', {
+  const d = new Date(iso);
+  const t = d.toLocaleTimeString('en-IN', {
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
     timeZone: 'Asia/Kolkata',
   });
+  if (!showDay) return t;
+  const fmtDay = (dt) =>
+    dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+  const isoDay = fmtDay(d);
+  return isoDay === fmtDay(new Date()) ? t : `${isoDay}, ${t}`;
 }
 
 function getFriendlyBadge(ev) {
@@ -734,7 +740,11 @@ export default function App() {
                                     {st.station_name}
                                   </div>
                                   <div className="mt-0.5 font-mono text-[10px] opacity-75">
-                                    {(st.arrival || st.departure || '--:--').slice(0, 5)}
+                                    {isBoard || st.seq === 1
+                                      ? `Dep ${(st.departure || st.arrival || '--:--').slice(0, 5)}`
+                                      : isXfer || !st.departure
+                                        ? `Arr ${(st.arrival || st.departure || '--:--').slice(0, 5)}`
+                                        : `${(st.arrival || '--:--').slice(0, 5)} / ${(st.departure || '--:--').slice(0, 5)}`}
                                   </div>
                                 </div>
                               );
@@ -771,7 +781,9 @@ export default function App() {
                         Train {selectedTrip.train.train_no} reaches {selectedTrip.train.interchange_station}
                       </div>
                       <div className="mt-0.5 text-xs text-slate-500">
-                        Likely {fmtTime(ev.eta_p50_iso)} (up to {fmtTime(ev.eta_p90_iso)})
+                        Dep {selectedTrip.train.boarding_station} {fmtTime(selectedTrip.train.boarding_sched_iso, true)} &bull; Sched{' '}
+                        {fmtTime(selectedTrip.train.scheduled_arrival_iso, true)} &rarr; Likely{' '}
+                        {fmtTime(ev.eta_p50_iso)} (up to {fmtTime(ev.eta_p90_iso)})
                       </div>
                     </div>
                   </div>
@@ -800,7 +812,7 @@ export default function App() {
                     <div>
                       <div className="text-xs font-semibold text-orange-700">Step 3 &bull; Next Ride</div>
                       <div className="mt-0.5 text-sm font-bold text-slate-900">
-                        {selectedTrip.leg2.service_id} leaves {fmtTime(ev.leg2_etd_iso)}
+                        {selectedTrip.leg2.service_id} leaves {fmtTime(ev.leg2_etd_iso, true)}
                       </div>
                       <div className="mt-0.5 text-xs text-slate-500">
                         {ev.minutes_to_cutoff
@@ -819,7 +831,7 @@ export default function App() {
                     Safe Backup Rides (After You Arrive)
                   </h2>
                   <span className="text-xs font-medium text-slate-600">
-                    Only showing options departing after {fmtTime(ev.eta_p90_iso)} + transfer
+                    Only showing options departing after {fmtTime(ev.eta_p90_iso, true)} + transfer
                   </span>
                 </div>
 
@@ -848,7 +860,7 @@ export default function App() {
                                 {b.service_name}
                               </h3>
                               <p className="mt-1 text-xs text-slate-500">
-                                Leaves <strong>{fmtTime(b.departure_iso)}</strong> from {b.origin_hub} &bull;{' '}
+                                Leaves <strong>{fmtTime(b.departure_iso, true)}</strong> from {b.origin_hub} &bull;{' '}
                                 <span className={b.seats_left <= 5 ? 'font-semibold text-orange-700' : ''}>
                                   {b.seats_left} seats left
                                 </span>

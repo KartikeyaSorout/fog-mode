@@ -447,11 +447,18 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
                     onChange={(e) => set('leg2_service_id', e.target.value)}
                   >
                     {connTrains.length > 0 ? (
-                      connTrains.map((ct) => (
-                        <option key={ct.number} value={ct.number}>
-                          {ct.number} — {ct.name} (Dep {(ct.dep_time || '').slice(0, 5)})
-                        </option>
-                      ))
+                      connTrains.map((ct) => {
+                        const xferStop = stops.find((s) => s.station_code === form.interchange_station);
+                        const xferHhmm = (xferStop?.arrival || xferStop?.departure || '').slice(0, 5);
+                        const depHhmm = (ct.dep_time || '').slice(0, 5);
+                        const nextDay = xferHhmm && depHhmm && depHhmm < xferHhmm;
+                        return (
+                          <option key={ct.number} value={ct.number}>
+                            {ct.number} — {ct.name} (Dep {depHhmm}
+                            {nextDay ? ', Next day' : ''})
+                          </option>
+                        );
+                      })
                     ) : (
                       <option value={form.leg2_service_id}>{form.leg2_service_id}</option>
                     )}

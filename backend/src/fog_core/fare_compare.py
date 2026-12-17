@@ -65,11 +65,130 @@ CITY_SLUG_MAP: dict[str, str] = {
     "MUMBAI": "mumbai",
     "DEE": "delhi",
     "DEC": "delhi",
+    "NEW DELHI": "delhi",
+    "DELHI CANTT": "delhi",
+    "DELHI SARAI ROHILLA": "delhi",
+    "ANAND VIHAR TERMINAL": "delhi",
+    "HAZRAT NIZAMUDDIN": "delhi",
+    "GGN": "gurugram",
+    "GURUGRAM": "gurugram",
     "ASR": "amritsar",
     "AMRITSAR": "amritsar",
     "UMB": "ambala",
     "AMBALA": "ambala",
+    "SVDK": "katra",
+    "JAT": "jammu",
+    "JAMMU": "jammu",
+    "JAMMU TAWI": "jammu",
+    "HW": "haridwar",
+    "HARIDWAR": "haridwar",
+    "RKSH": "rishikesh",
+    "RISHIKESH": "rishikesh",
+    "KLK": "shimla",
+    "SHIMLA": "shimla",
+    "MANALI": "manali",
+    "INDB": "indore",
+    "INDORE": "indore",
+    "ST": "surat",
+    "SURAT": "surat",
+    "RJT": "rajkot",
+    "RAJKOT": "rajkot",
+    "UDZ": "udaipur",
+    "UDAIPUR": "udaipur",
+    "JU": "jodhpur",
+    "JODHPUR": "jodhpur",
+    "GKP": "gorakhpur",
+    "GORAKHPUR": "gorakhpur",
+    "HWH": "kolkata",
+    "SDAH": "kolkata",
+    "KOAA": "kolkata",
+    "KOLKATA": "kolkata",
+    "MAS": "chennai",
+    "MS": "chennai",
+    "CHENNAI": "chennai",
+    "MAO": "goa",
+    "GOA": "goa",
 }
+
+# Verified live AbhiBus route URLs (/buses/{id}/{From}-{To}) replacing 404 *-to-*-bus-tickets slugs
+ABHIBUS_ROUTES_MAP: dict[tuple[str, str], str] = {
+    ("hyderabad", "bangalore"): "/buses/1/Hyderabad-Bangalore",
+    ("bangalore", "hyderabad"): "/buses/10/Bangalore-Hyderabad",
+    ("ahmedabad", "rajkot"): "/buses/103/Ahmedabad-Rajkot",
+    ("ahmedabad", "jaipur"): "/buses/106/Ahmedabad-Jaipur",
+    ("delhi", "lucknow"): "/buses/107/Delhi-Lucknow",
+    ("delhi", "manali"): "/buses/108/Delhi-Manali",
+    ("hyderabad", "pune"): "/buses/11/Hyderabad-Pune",
+    ("pune", "nagpur"): "/buses/111/Pune-Nagpur",
+    ("jaipur", "delhi"): "/buses/120/Jaipur-Delhi",
+    ("hyderabad", "nagpur"): "/buses/13/Hyderabad-Nagpur",
+    ("chandigarh", "delhi"): "/buses/131/Chandigarh-Delhi",
+    ("chandigarh", "manali"): "/buses/132/Chandigarh-Manali",
+    ("indore", "bhopal"): "/buses/139/Indore-Bhopal",
+    ("indore", "ahmedabad"): "/buses/141/Indore-Ahmedabad",
+    ("delhi", "ambala"): "/buses/1440/Delhi-Ambala",
+    ("bangalore", "mumbai"): "/buses/15/Bangalore-Mumbai",
+    ("bangalore", "goa"): "/buses/16/Bangalore-Goa",
+    ("bangalore", "vijayawada"): "/buses/17/Bangalore-Vijayawada",
+    ("lucknow", "delhi"): "/buses/189/Lucknow-Delhi",
+    ("bangalore", "pune"): "/buses/19/Bangalore-Pune",
+    ("delhi", "varanasi"): "/buses/19024/Delhi-Varanasi",
+    ("bangalore", "chennai"): "/buses/2/Bangalore-Chennai",
+    ("nagpur", "pune"): "/buses/221/Nagpur-Pune",
+    ("chennai", "bangalore"): "/buses/23/Chennai-Bangalore",
+    ("chennai", "coimbatore"): "/buses/24/Chennai-Coimbatore",
+    ("chennai", "hyderabad"): "/buses/25/Chennai-Hyderabad",
+    ("hyderabad", "goa"): "/buses/254/Hyderabad-Goa",
+    ("hyderabad", "chennai"): "/buses/3/Hyderabad-Chennai",
+    ("chennai", "madurai"): "/buses/30/Chennai-Madurai",
+    ("ahmedabad", "indore"): "/buses/312/Ahmedabad-Indore",
+    ("delhi", "ahmedabad"): "/buses/33/Delhi-Ahmedabad",
+    ("delhi", "ajmer"): "/buses/34/Delhi-Ajmer",
+    ("delhi", "amritsar"): "/buses/35/Delhi-Amritsar",
+    ("delhi", "chandigarh"): "/buses/36/Delhi-Chandigarh",
+    ("coimbatore", "bangalore"): "/buses/365/Coimbatore-Bangalore",
+    ("coimbatore", "chennai"): "/buses/366/Coimbatore-Chennai",
+    ("delhi", "dehradun"): "/buses/37/Delhi-Dehradun",
+    ("delhi", "haridwar"): "/buses/38/Delhi-Haridwar",
+    ("dehradun", "delhi"): "/buses/385/Dehradun-Delhi",
+    ("delhi", "jaipur"): "/buses/39/Delhi-Jaipur",
+    ("delhi", "rishikesh"): "/buses/413/Delhi-Rishikesh",
+    ("delhi", "shimla"): "/buses/415/Delhi-Shimla",
+    ("mumbai", "ahmedabad"): "/buses/43/Mumbai-Ahmedabad",
+    ("mumbai", "goa"): "/buses/45/Mumbai-Goa",
+    ("mumbai", "hyderabad"): "/buses/46/Mumbai-Hyderabad",
+    ("mumbai", "pune"): "/buses/47/Mumbai-Pune",
+    ("pune", "bangalore"): "/buses/54/Pune-Bangalore",
+    ("pune", "goa"): "/buses/55/Pune-Goa",
+    ("pune", "mumbai"): "/buses/57/Pune-Mumbai",
+    ("delhi", "gorakhpur"): "/buses/6116/Delhi-Gorakhpur",
+    ("hyderabad", "vijayawada"): "/buses/7/Hyderabad-Vijayawada",
+    ("vijayawada", "hyderabad"): "/buses/79/Vijayawada-Hyderabad",
+    ("hyderabad", "mumbai"): "/buses/9/Hyderabad-Mumbai",
+    ("udaipur", "jaipur"): "/buses/914/Udaipur-Jaipur",
+    ("jaipur", "ahmedabad"): "/buses/94/Jaipur-Ahmedabad",
+    ("bhopal", "indore"): "/buses/945/Bhopal-Indore",
+    ("kolkata", "digha"): "/buses/9903/Kolkata-Digha",
+    ("kolkata", "siliguri"): "/buses/9914/Kolkata-Siliguri",
+}
+
+ABHIBUS_CITY_PAGES: set[str] = {
+    "ahmedabad", "bangalore", "bhopal", "chandigarh", "chennai", "coimbatore",
+    "delhi", "goa", "gorakhpur", "hyderabad", "indore", "jaipur", "jodhpur",
+    "kolkata", "lucknow", "madurai", "manali", "mumbai", "pune", "rajkot",
+    "shimla", "surat", "udaipur", "vijayawada",
+}
+
+
+def _abhibus_url(src_slug: str, dst_slug: str) -> str:
+    path = ABHIBUS_ROUTES_MAP.get((src_slug, dst_slug))
+    if path:
+        return f"https://www.abhibus.com{path}"
+    if dst_slug in ABHIBUS_CITY_PAGES:
+        return f"https://www.abhibus.com/bus/{dst_slug}-bus-tickets"
+    if src_slug in ABHIBUS_CITY_PAGES:
+        return f"https://www.abhibus.com/bus/{src_slug}-bus-tickets"
+    return "https://www.abhibus.com/bus-ticket-booking"
 
 
 def _city_slug(raw: str) -> str:
@@ -217,7 +336,7 @@ def build_ota_comparison(
                 "discount_inr": 15,
                 "total_inr": base + 20,
                 "perk": "goCash / UPI checkout discount",
-                "redirect_url": f"https://www.goibibo.com/trains/search/?source={quote(src)}&destination={quote(dst_code)}&date={d_yyyymmdd}",
+                "redirect_url": "https://www.goibibo.com/trains/",
             },
             {
                 "provider": "ConfirmTkt",
@@ -227,7 +346,7 @@ def build_ota_comparison(
                 "discount_inr": 0,
                 "total_inr": base + 30,
                 "perk": "Waitlist confirmation prediction & same-train splits",
-                "redirect_url": f"https://www.confirmtkt.com/rbooking-d/trains/from/{quote(src)}/to/{quote(dst_code)}/{d_iso}",
+                "redirect_url": f"https://www.confirmtkt.com/rbooking/trains/from/{quote(src)}/to/{quote(dst_code)}/{d_iso}",
             },
             {
                 "provider": "MakeMyTrip",
@@ -243,6 +362,7 @@ def build_ota_comparison(
     else:
         src_slug = _city_slug(from_hub or src)
         dst_slug = _city_slug(to_city_or_code)
+        abhibus_url = _abhibus_url(src_slug, dst_slug)
         offers = [
             {
                 "provider": "AbhiBus",
@@ -252,7 +372,7 @@ def build_ota_comparison(
                 "discount_inr": 50 if base >= 700 else 25,
                 "total_inr": max(150, base - (50 if base >= 700 else 25)),
                 "perk": "Instant bus promo + state RTC Volvo inventory",
-                "redirect_url": f"https://www.abhibus.com/{src_slug}-to-{dst_slug}-bus-tickets",
+                "redirect_url": abhibus_url,
             },
             {
                 "provider": "EaseMyTrip Bus",

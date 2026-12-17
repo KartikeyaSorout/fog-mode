@@ -246,8 +246,8 @@ class FogModeHandlerTests(unittest.TestCase):
             )
             self.assertEqual(create_resp["statusCode"], 201)
             created = json.loads(create_resp["body"])["trip"]
-            # Real 12015 Ajmer Shatabdi leaves NDLS at 06:05 IST!
-            self.assertIn("06:05:00", created["leg2"]["scheduled_dep_iso"])
+            # Real 12015 Ajmer Shatabdi leaves NDLS at 06:10 IST!
+            self.assertIn("06:10:00", created["leg2"]["scheduled_dep_iso"])
             self.assertNotIn("phone_e164", created)
 
             tid = created["trip_id"]

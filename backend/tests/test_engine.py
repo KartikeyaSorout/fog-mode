@@ -348,6 +348,34 @@ class FogModeEngineTests(unittest.TestCase):
             conns_katra = find_connecting_trains("NDLS", "SVDK", limit=15)
             self.assertTrue(any(c["number"] == "22439" for c in conns_katra))
 
+    def test_starter_schedule_priority_delayed_run_and_valid_abhibus_links(self) -> None:
+        from fog_core.catalog import build_train_telemetry_from_catalog, get_train_with_stops
+        from fog_core.fare_compare import build_ota_comparison
+
+        # Curated starter timings must override stale SQLite rows (12301 & 12215)
+        info_12215 = get_train_with_stops("12215")
+        self.assertEqual(info_12215["train"]["departure"], "08:55:00")
+        self.assertEqual(info_12215["train"]["arrival"], "07:35:00")
+        jp_stop = next(s for s in info_12215["stops"] if s["station_code"] == "JP")
+        self.assertEqual(jp_stop["arrival"], "13:25:00")
+
+        # Delayed train still en-route today must keep today's run instead of jumping +1 day
+        now_late = datetime(2026, 12, 17, 13, 45, tzinfo=IST)
+        tel_delayed = build_train_telemetry_from_catalog("12215", "DEE", "JP", now_late, reported_delay_min=60)
+        self.assertTrue(tel_delayed["scheduled_arrival_iso"].startswith("2026-12-17T13:25:00"))
+
+        # AbhiBus and Goibibo links must resolve to live working formats (never 404 *-to-*-bus-tickets)
+        bus_cmp = build_ota_comparison("bus", "ZING", "NDLS", "Chandigarh", 900, now_late.isoformat(), "ISBT Kashmiri Gate")
+        abhi = next(o for o in bus_cmp["offers"] if o["provider"] == "AbhiBus")
+        self.assertEqual(abhi["redirect_url"], "https://www.abhibus.com/buses/36/Delhi-Chandigarh")
+        fallback_cmp = build_ota_comparison("bus", "BUS-1", "SVDK", "UnknownTown", 700, now_late.isoformat(), "Katra")
+        abhi_fb = next(o for o in fallback_cmp["offers"] if o["provider"] == "AbhiBus")
+        self.assertEqual(abhi_fb["redirect_url"], "https://www.abhibus.com/bus-ticket-booking")
+
+        train_cmp = build_ota_comparison("train", "12015", "NDLS", "JP", 800, now_late.isoformat())
+        goibibo = next(o for o in train_cmp["offers"] if o["provider"] == "Goibibo")
+        self.assertEqual(goibibo["redirect_url"], "https://www.goibibo.com/trains/")
+
 
 if __name__ == "__main__":
     unittest.main()
