@@ -144,7 +144,7 @@ def build_preset_scenarios(now: datetime | None = None) -> dict[str, dict[str, A
     s1_bus_dep = ref + timedelta(minutes=215)
     s1 = {
         "scenario_id": "silent_fog_trap",
-        "title": "Silent Fog Blackout (CNB-TDL)",
+        "title": "Silent D (CNB-TDL)",
         "subtitle": "12301 Howrah-NDLS Rajdhani -> Zingbus Volvo (Chandigarh)",
         "tag": "STALE DATA + NIGHT METRO CLIFF",
         "mobility_profile": "standard_luggage",

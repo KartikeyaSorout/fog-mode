@@ -210,9 +210,9 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
       <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-[20px] border border-slate-200 bg-white p-6 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
           <div>
-            <h2 className="font-display text-lg font-bold text-slate-900">Check Any Indian Train Connection</h2>
+            <h2 className="font-display text-lg font-bold text-slate-900">Add a Train Connection</h2>
             <p className="text-xs text-slate-500">
-              Search all 5,208 Indian Railways trains &amp; 8,990 stations with real stop schedules.
+              Search Indian Railways trains and stations to check your connection and refund window.
             </p>
           </div>
           <button
@@ -285,7 +285,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="flex flex-col gap-1">
                   <label htmlFor="trip-boarding" className="font-semibold text-slate-700">
-                    Your Boarding Stop
+                    Where You Board
                   </label>
                   <select
                     id="trip-boarding"
@@ -321,7 +321,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
 
                 <div className="flex flex-col gap-1">
                   <label htmlFor="trip-interchange" className="font-semibold text-slate-700">
-                    Transfer Stop (Get Off Here)
+                    Where You Change
                   </label>
                   <select
                     id="trip-interchange"
@@ -351,7 +351,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1">
                 <label htmlFor="trip-leg2-type" className="font-semibold text-slate-700">
-                  Second Ride Type
+                  Next Ride Type
                 </label>
                 <select
                   id="trip-leg2-type"
@@ -376,7 +376,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
 
               <div className="flex flex-col gap-1">
                 <label htmlFor="trip-dest-search" className="font-semibold text-slate-700">
-                  Search Final Destination Station (8,990 stations)
+                  Search Destination Station
                 </label>
                 <input
                   id="trip-dest-search"
@@ -418,7 +418,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
               {form.leg2_type === 'bus' ? (
                 <div className="flex flex-col gap-1">
                   <label htmlFor="trip-leg2-pickup" className="font-semibold text-slate-700">
-                    Bus Pickup Stand Near {form.interchange_station}
+                    Bus Stand Near {form.interchange_station}
                   </label>
                   <select
                     id="trip-leg2-pickup"
@@ -437,7 +437,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
               ) : (
                 <div className="flex flex-col gap-1">
                   <label htmlFor="trip-leg2-train" className="font-semibold text-slate-700">
-                    Real Connecting Train ({connTrains.length} found)
+                    Connecting Train ({connTrains.length} found)
                   </label>
                   <select
                     id="trip-leg2-train"
@@ -483,7 +483,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
             </label>
 
             <label htmlFor="trip-stale-min" className="flex flex-col gap-1">
-              <span className="font-semibold text-slate-700">Feed Age (mins old)</span>
+              <span className="font-semibold text-slate-700">Last Updated (mins ago)</span>
               <input
                 id="trip-stale-min"
                 name="stale_min"
@@ -510,7 +510,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
             </label>
 
             <label htmlFor="trip-fare-inr" className="flex flex-col gap-1">
-              <span className="font-semibold text-slate-700">2nd Ticket Price (Rs.)</span>
+              <span className="font-semibold text-slate-700">Next Ticket Price (Rs.)</span>
               <input
                 id="trip-fare-inr"
                 name="ticket_fare_inr"
@@ -522,7 +522,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
             </label>
 
             <label htmlFor="trip-refund-cutoff" className="flex flex-col gap-1">
-              <span className="font-semibold text-slate-700">Refund Cutoff (mins left)</span>
+              <span className="font-semibold text-slate-700">Refund Deadline (mins left)</span>
               <input
                 id="trip-refund-cutoff"
                 name="refund_cutoff_in_min"
@@ -534,7 +534,7 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
             </label>
 
             <label htmlFor="trip-service-label" className="flex flex-col gap-1">
-              <span className="font-semibold text-slate-700">2nd Ride Label</span>
+              <span className="font-semibold text-slate-700">Next Bus / Train Code</span>
               <input
                 id="trip-service-label"
                 name="leg2_service_id"

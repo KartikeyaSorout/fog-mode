@@ -140,10 +140,10 @@ function getVerdictTheme(ev) {
 }
 
 const SCENARIO_CHIPS = [
-  { id: 'silent_fog_trap', label: 'Fog Blackout' },
-  { id: 'dont_panic_recover', label: 'False Alarm Wait' },
-  { id: 'burn_rate_cliff', label: 'Seat Sellout' },
-  { id: 'preboard_tdr_rescue', label: '>3h Origin Refund' },
+  { id: 'silent_fog_trap', label: 'Delayed / No GPS' },
+  { id: 'dont_panic_recover', label: 'Wait & Watch' },
+  { id: 'burn_rate_cliff', label: 'Seats Running Low' },
+  { id: 'preboard_tdr_rescue', label: 'Full Refund Window' },
 ];
 
 export default function App() {
@@ -239,10 +239,10 @@ export default function App() {
   };
 
   const SCENARIO_TITLES = {
-    silent_fog_trap: 'Silent Fog Blackout (CNB-TDL)',
-    dont_panic_recover: "Don't Panic-Book (Two-Sided Fog)",
-    burn_rate_cliff: 'Seat Burn-Rate Cliff (Train Dump)',
-    preboard_tdr_rescue: 'Pre-Boarding >3h TDR Rescue',
+    silent_fog_trap: 'Fog Delay & Missed Bus',
+    dont_panic_recover: 'Fog Delay — Wait & Watch',
+    burn_rate_cliff: 'Low Backup Seats',
+    preboard_tdr_rescue: 'Full Refund Before Boarding',
   };
 
   const handleLaunchScenario = async (scenarioId) => {
@@ -341,7 +341,7 @@ export default function App() {
     setBusy(true);
     try {
       await api.testAlert(selectedTrip.trip_id);
-      showToast('Alert sent! Check your inbox or open My Alerts.');
+      showToast('Alert sent! Check your inbox or open Alerts.');
       refreshTelemetry();
     } catch (err) {
       setError(err.message);
@@ -444,7 +444,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 sm:px-3"
             >
               <Radio className="h-4 w-4 text-blue-600" />
-              <span className="hidden sm:inline">My Alerts</span>
+              <span className="hidden sm:inline">Alerts</span>
             </button>
 
             <button
@@ -453,8 +453,8 @@ export default function App() {
               className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-95 sm:gap-1.5 sm:px-3.5 sm:py-2.5 sm:text-sm"
             >
               <Plus className="h-4 w-4" />
-              <span className="sm:hidden">Check Trip</span>
-              <span className="hidden sm:inline">Check My Trip</span>
+              <span className="sm:hidden">+ Add Trip</span>
+              <span className="hidden sm:inline">+ Add Trip</span>
             </button>
           </div>
         </div>
@@ -532,50 +532,52 @@ export default function App() {
                   );
                 })
                 .map((tr) => {
-                const badge = getFriendlyBadge(tr.evaluation);
-                const active = selectedTrip?.trip_id === tr.trip_id;
-                return (
-                  <div
-                    key={tr.trip_id}
-                    onClick={() => {
-                      setSelectedId(tr.trip_id);
-                      setPickedBackup(null);
-                    }}
-                    className={`group cursor-pointer rounded-2xl border p-3.5 transition ${
-                      active
-                        ? 'border-blue-300 bg-white shadow-sm ring-2 ring-blue-600/10'
-                        : 'border-slate-200/60 bg-white/75 hover:bg-white'
-                    }`}
-                  >
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-blue-700">
-                        <TrainFront className="h-3.5 w-3.5" />
-                        <span>
-                          {tr.train.interchange_station} &rarr; {tr.leg2.destination_city}
+                  const badge = getFriendlyBadge(tr.evaluation);
+                  const active = selectedTrip?.trip_id === tr.trip_id;
+                  return (
+                    <div
+                      key={tr.trip_id}
+                      onClick={() => {
+                        setSelectedId(tr.trip_id);
+                        setPickedBackup(null);
+                      }}
+                      className={`group cursor-pointer rounded-2xl border p-3.5 transition ${
+                        active
+                          ? 'border-blue-300 bg-white shadow-sm ring-2 ring-blue-600/10'
+                          : 'border-slate-200/60 bg-white/75 hover:bg-white'
+                      }`}
+                    >
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-blue-700">
+                          <TrainFront className="h-3.5 w-3.5" />
+                          <span>
+                            {tr.train.interchange_station} &rarr; {tr.leg2.destination_city}
+                          </span>
+                        </div>
+                        <span
+                          className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.pill}`}
+                        >
+                          {badge.text}
                         </span>
                       </div>
-                      <span className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.pill}`}>
-                        {badge.text}
-                      </span>
-                    </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-slate-900 leading-snug">{tr.title}</p>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDelete(tr.trip_id);
-                        }}
-                        className="rounded-lg p-1 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-rose-600 group-hover:opacity-100"
-                        title="Remove trip"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-slate-900 leading-snug">{tr.title}</p>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDelete(tr.trip_id);
+                          }}
+                          className="rounded-lg p-1 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-rose-600 group-hover:opacity-100"
+                          title="Remove trip"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           </div>
         </aside>
@@ -590,7 +592,11 @@ export default function App() {
           {toast && (
             <div className="flex items-center justify-between rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-semibold text-blue-800">
               <span>{toast}</span>
-              <button type="button" onClick={() => setToast('')} className="text-blue-600 hover:underline">
+              <button
+                type="button"
+                onClick={() => setToast('')}
+                className="text-blue-600 hover:underline"
+              >
                 Dismiss
               </button>
             </div>
@@ -632,7 +638,8 @@ export default function App() {
 
                   {ev.earlier_intercept_hint && (
                     <div className="rounded-xl border border-blue-200 bg-white/80 px-4 py-2.5 text-xs text-slate-700">
-                      <strong className="text-blue-700">Helpful Shortcut:</strong> {ev.earlier_intercept_hint}
+                      <strong className="text-blue-700">Helpful Shortcut:</strong>{' '}
+                      {ev.earlier_intercept_hint}
                     </div>
                   )}
 
@@ -653,8 +660,10 @@ export default function App() {
                       onClick={handleSyncNow}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 active:scale-95 disabled:opacity-50"
                     >
-                      <RefreshCw className={`h-4 w-4 text-blue-600 ${busy ? 'animate-spin' : ''}`} />
-                      <span>Sync Live Now</span>
+                      <RefreshCw
+                        className={`h-4 w-4 text-blue-600 ${busy ? 'animate-spin' : ''}`}
+                      />
+                      <span>Refresh Status</span>
                     </button>
 
                     <button
@@ -674,17 +683,22 @@ export default function App() {
                     <div className="mt-2 space-y-4 border-t border-slate-300/50 pt-4">
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <div className="rounded-2xl bg-white/90 p-3.5">
-                          <div className="text-xs font-semibold text-slate-500">Likely Arrival Range</div>
+                          <div className="text-xs font-semibold text-slate-500">
+                            Likely Arrival Range
+                          </div>
                           <div className="mt-1 text-base font-bold text-slate-900">
                             {fmtTime(ev.eta_p10_iso)} – {fmtTime(ev.eta_p90_iso)}
                           </div>
                           <div className="text-xs text-slate-500">
-                            App showed +{ev.reported_delay_min}m; actual at least +{ev.implied_min_delay_min}m
+                            App showed +{ev.reported_delay_min}m; actual at least +
+                            {ev.implied_min_delay_min}m
                           </div>
                         </div>
 
                         <div className="rounded-2xl bg-white/90 p-3.5">
-                          <div className="text-xs font-semibold text-slate-500">Station Transfer Needed</div>
+                          <div className="text-xs font-semibold text-slate-500">
+                            Station Transfer Needed
+                          </div>
                           <div className="mt-1 text-base font-bold text-slate-900">
                             {ev.transfer_min_min}–{ev.transfer_max_min} mins
                           </div>
@@ -702,23 +716,32 @@ export default function App() {
                         </div>
                       </div>
 
-                      <MarginTimeline evaluation={ev} train={selectedTrip.train} leg2={selectedTrip.leg2} />
+                      <MarginTimeline
+                        evaluation={ev}
+                        train={selectedTrip.train}
+                        leg2={selectedTrip.leg2}
+                      />
 
                       {routeStops.length > 0 && (
                         <div className="rounded-2xl border border-slate-200 bg-white/95 p-4">
                           <div className="mb-2 flex items-center justify-between">
                             <span className="text-xs font-semibold text-slate-700">
-                              Actual Route Stops for Train {selectedTrip.train.train_no} ({routeStops.length} stations)
+                              Actual Route Stops for Train {selectedTrip.train.train_no} (
+                              {routeStops.length} stations)
                             </span>
                             <span className="text-[11px] text-slate-500">
-                              Boarding: {selectedTrip.train.boarding_station} &bull; Transfer: {selectedTrip.train.interchange_station}
+                              Boarding: {selectedTrip.train.boarding_station} &bull; Transfer:{' '}
+                              {selectedTrip.train.interchange_station}
                             </span>
                           </div>
                           <div className="flex gap-2 overflow-x-auto pb-1">
                             {routeStops.map((st) => {
-                              const isBoard = st.station_code === selectedTrip.train.boarding_station;
-                              const isXfer = st.station_code === selectedTrip.train.interchange_station;
-                              const isNext = st.station_code === selectedTrip.train.next_station_code;
+                              const isBoard =
+                                st.station_code === selectedTrip.train.boarding_station;
+                              const isXfer =
+                                st.station_code === selectedTrip.train.interchange_station;
+                              const isNext =
+                                st.station_code === selectedTrip.train.next_station_code;
                               return (
                                 <div
                                   key={`${st.seq}-${st.station_code}`}
@@ -734,7 +757,13 @@ export default function App() {
                                 >
                                   <div className="font-bold">
                                     {st.station_code}{' '}
-                                    {isBoard ? '• Board' : isXfer ? '• Transfer' : isNext ? '• Next' : ''}
+                                    {isBoard
+                                      ? '• Board'
+                                      : isXfer
+                                        ? '• Transfer'
+                                        : isNext
+                                          ? '• Next'
+                                          : ''}
                                   </div>
                                   <div className="max-w-[120px] truncate text-[10px] opacity-80">
                                     {st.station_name}
@@ -756,7 +785,8 @@ export default function App() {
                       <div className="rounded-2xl border border-slate-200 bg-white/90 p-3.5">
                         <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                           <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
-                          Offline Text Alert (works on weak 2G signal &bull; {ev.sms_payload.length}/320 chars)
+                          Offline Text Alert (works on weak 2G signal &bull; {ev.sms_payload.length}
+                          /320 chars)
                         </div>
                         <p className="font-mono text-xs text-slate-600">{ev.sms_payload}</p>
                       </div>
@@ -776,12 +806,16 @@ export default function App() {
                       <TrainFront className="h-5 w-5" />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-blue-600">Step 1 &bull; First Train</div>
+                      <div className="text-xs font-semibold text-blue-600">
+                        Step 1 &bull; First Train
+                      </div>
                       <div className="mt-0.5 text-sm font-bold text-slate-900">
-                        Train {selectedTrip.train.train_no} reaches {selectedTrip.train.interchange_station}
+                        Train {selectedTrip.train.train_no} reaches{' '}
+                        {selectedTrip.train.interchange_station}
                       </div>
                       <div className="mt-0.5 text-xs text-slate-500">
-                        Dep {selectedTrip.train.boarding_station} {fmtTime(selectedTrip.train.boarding_sched_iso, true)} &bull; Sched{' '}
+                        Dep {selectedTrip.train.boarding_station}{' '}
+                        {fmtTime(selectedTrip.train.boarding_sched_iso, true)} &bull; Sched{' '}
                         {fmtTime(selectedTrip.train.scheduled_arrival_iso, true)} &rarr; Likely{' '}
                         {fmtTime(ev.eta_p50_iso)} (up to {fmtTime(ev.eta_p90_iso)})
                       </div>
@@ -793,7 +827,9 @@ export default function App() {
                       <CloudFog className="h-5 w-5" />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-slate-500">Step 2 &bull; Transfer</div>
+                      <div className="text-xs font-semibold text-slate-500">
+                        Step 2 &bull; Transfer
+                      </div>
                       <div className="mt-0.5 text-sm font-bold text-slate-900">
                         {ev.transfer_min_min}–{ev.transfer_max_min} mins needed
                       </div>
@@ -810,7 +846,9 @@ export default function App() {
                       )}
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-orange-700">Step 3 &bull; Next Ride</div>
+                      <div className="text-xs font-semibold text-orange-700">
+                        Step 3 &bull; Next Ride
+                      </div>
                       <div className="mt-0.5 text-sm font-bold text-slate-900">
                         {selectedTrip.leg2.service_id} leaves {fmtTime(ev.leg2_etd_iso, true)}
                       </div>
@@ -851,7 +889,9 @@ export default function App() {
                         <div
                           key={b.service_id}
                           className={`ambient-card flex flex-col justify-between gap-4 rounded-[20px] border bg-white p-5 transition ${
-                            isPicked ? 'border-blue-500 ring-2 ring-blue-500/15' : 'border-slate-200/70'
+                            isPicked
+                              ? 'border-blue-500 ring-2 ring-blue-500/15'
+                              : 'border-slate-200/70'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-3">
@@ -860,8 +900,13 @@ export default function App() {
                                 {b.service_name}
                               </h3>
                               <p className="mt-1 text-xs text-slate-500">
-                                Leaves <strong>{fmtTime(b.departure_iso, true)}</strong> from {b.origin_hub} &bull;{' '}
-                                <span className={b.seats_left <= 5 ? 'font-semibold text-orange-700' : ''}>
+                                Leaves <strong>{fmtTime(b.departure_iso, true)}</strong> from{' '}
+                                {b.origin_hub} &bull;{' '}
+                                <span
+                                  className={
+                                    b.seats_left <= 5 ? 'font-semibold text-orange-700' : ''
+                                  }
+                                >
                                   {b.seats_left} seats left
                                 </span>
                               </p>
@@ -913,7 +958,8 @@ export default function App() {
                                   className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700"
                                 >
                                   <span>
-                                    Rs.{b.ota_comparison.lowest_total_inr} on {b.ota_comparison.best_provider}
+                                    Rs.{b.ota_comparison.lowest_total_inr} on{' '}
+                                    {b.ota_comparison.best_provider}
                                   </span>
                                   <ExternalLink className="h-3 w-3" />
                                 </a>
@@ -922,7 +968,9 @@ export default function App() {
                                   type="button"
                                   onClick={() => {
                                     setPickedBackup(b.service_id);
-                                    showToast(`Shortlisted ${b.service_id} (${fmtTime(b.departure_iso)}) — Rs.${b.fare_inr}`);
+                                    showToast(
+                                      `Shortlisted ${b.service_id} (${fmtTime(b.departure_iso)}) — Rs.${b.fare_inr}`
+                                    );
                                   }}
                                   className="text-sm font-semibold text-blue-600 hover:underline"
                                 >
@@ -943,7 +991,7 @@ export default function App() {
             </>
           ) : (
             <div className="rounded-[20px] border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-              Click <strong>Check My Trip</strong> or pick one of the winter scenarios above to start.
+              Click <strong>+ Add Trip</strong> or pick one of the winter scenarios above to start.
             </div>
           )}
         </main>
