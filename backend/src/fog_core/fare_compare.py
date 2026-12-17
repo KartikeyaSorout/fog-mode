@@ -191,12 +191,28 @@ def _abhibus_url(src_slug: str, dst_slug: str) -> str:
     return "https://www.abhibus.com/bus-ticket-booking"
 
 
+_STATION_SUFFIXES = (
+    " jn", " junction", " cantt", " cantonment", " central", " terminal",
+    " terminus", " charbagh", " city", " town", " term",
+)
+
+
 def _city_slug(raw: str) -> str:
     key = (raw or "").strip().upper()
     if key in CITY_SLUG_MAP:
         return CITY_SLUG_MAP[key]
-    cleaned = "".join(ch if ch.isalnum() or ch == " " else " " for ch in raw.lower()).strip()
-    first = "-".join(cleaned.split()[:2]) if cleaned else "delhi"
+    low = "".join(ch if ch.isalnum() or ch == " " else " " for ch in (raw or "").lower()).strip()
+    low = " ".join(low.split())
+    for suf in _STATION_SUFFIXES:
+        if low.endswith(suf):
+            stripped = low[: -len(suf)].strip()
+            if stripped.upper() in CITY_SLUG_MAP:
+                return CITY_SLUG_MAP[stripped.upper()]
+            low = stripped
+            break
+    if low.upper() in CITY_SLUG_MAP:
+        return CITY_SLUG_MAP[low.upper()]
+    first = "-".join(low.split()[:2]) if low else "delhi"
     return first
 
 
@@ -285,6 +301,9 @@ def build_ota_comparison(
     }.get(dst, dst[:4])
 
     base = max(150, int(base_fare_inr or 750))
+    src_slug = _city_slug(from_hub or src)
+    dst_slug = _city_slug(to_city_or_code)
+    same_city = src_slug == dst_slug
     offers: list[dict[str, Any]] = []
 
     if mode == "train":
@@ -295,7 +314,26 @@ def build_ota_comparison(
         ixigo_url = (
             f"https://www.ixigo.com/trains/{train_num}"
             if train_num
-            else f"https://www.ixigo.com/trains/{src.lower()}-to-{dst_code.lower()}"
+            else "https://www.ixigo.com/trains"
+        )
+        emt_train_url = (
+            f"https://www.easemytrip.com/railways/{train_num}-train/"
+            if train_num
+            else (
+                f"https://www.easemytrip.com/railways/{src_slug}-to-{dst_slug}-train-tickets/"
+                if not same_city
+                else "https://www.easemytrip.com/railways/"
+            )
+        )
+        goibibo_train_url = (
+            f"https://www.goibibo.com/trains/{src_slug}-to-{dst_slug}-trains/"
+            if not same_city
+            else "https://www.goibibo.com/trains/"
+        )
+        mmt_train_url = (
+            f"https://www.makemytrip.com/railways/listing?date={d_yyyymmdd}"
+            f"&srcStn={quote(src)}&destStn={quote(dst_code)}"
+            f"&srcName={quote(src_slug.replace('-', ' ').title())}&destName={quote(dst_slug.replace('-', ' ').title())}"
         )
         offers = [
             {
@@ -306,7 +344,7 @@ def build_ota_comparison(
                 "discount_inr": 0,
                 "total_inr": base,
                 "perk": "Rs.0 convenience fee on train bookings",
-                "redirect_url": f"https://www.easemytrip.com/trains?from={quote(src)}&to={quote(dst_code)}&date={d_iso}",
+                "redirect_url": emt_train_url,
             },
             {
                 "provider": "IRCTC",
@@ -336,7 +374,7 @@ def build_ota_comparison(
                 "discount_inr": 15,
                 "total_inr": base + 20,
                 "perk": "goCash / UPI checkout discount",
-                "redirect_url": "https://www.goibibo.com/trains/",
+                "redirect_url": goibibo_train_url,
             },
             {
                 "provider": "ConfirmTkt",
@@ -356,13 +394,36 @@ def build_ota_comparison(
                 "discount_inr": 0,
                 "total_inr": base + 40,
                 "perk": "Optional Trip Guarantee upgrade on waitlisted seats",
-                "redirect_url": f"https://www.makemytrip.com/railways/listing?fromCity={quote(src)}&toCity={quote(dst_code)}&date={d_ddmmyyyy}",
+                "redirect_url": mmt_train_url,
             },
         ]
     else:
-        src_slug = _city_slug(from_hub or src)
-        dst_slug = _city_slug(to_city_or_code)
         abhibus_url = _abhibus_url(src_slug, dst_slug)
+        emt_bus_url = (
+            f"https://www.easemytrip.com/bus/{src_slug}-to-{dst_slug}-bus-tickets/"
+            if not same_city
+            else "https://www.easemytrip.com/bus/"
+        )
+        redbus_url = (
+            f"https://www.redbus.in/bus-tickets/{src_slug}-to-{dst_slug}"
+            f"?fromCityName={quote(src_slug.replace('-', ' ').title())}"
+            f"&toCityName={quote(dst_slug.replace('-', ' ').title())}&onward={d_redbus}"
+        )
+        paytm_bus_url = (
+            f"https://tickets.paytm.com/bus/{src_slug}-to-{dst_slug}-booking"
+            if not same_city
+            else "https://tickets.paytm.com/bus/"
+        )
+        goibibo_bus_url = (
+            f"https://www.goibibo.com/buses/{src_slug}-to-{dst_slug}-bus-tickets/"
+            if not same_city
+            else "https://www.goibibo.com/bus/"
+        )
+        mmt_bus_url = (
+            f"https://www.makemytrip.com/bus-tickets/{src_slug}-{dst_slug}-bus.html"
+            if not same_city
+            else "https://www.makemytrip.com/bus-tickets/"
+        )
         offers = [
             {
                 "provider": "AbhiBus",
@@ -382,7 +443,7 @@ def build_ota_comparison(
                 "discount_inr": 0,
                 "total_inr": base,
                 "perk": "No platform convenience surcharge",
-                "redirect_url": "https://www.easemytrip.com/bus/",
+                "redirect_url": emt_bus_url,
             },
             {
                 "provider": "redBus",
@@ -392,7 +453,7 @@ def build_ota_comparison(
                 "discount_inr": 0,
                 "total_inr": base + 25,
                 "perk": "Largest Volvo/Sleeper fleet + Primo GPS tracking",
-                "redirect_url": f"https://www.redbus.in/bus-tickets/{src_slug}-to-{dst_slug}?date={d_redbus}",
+                "redirect_url": redbus_url,
             },
             {
                 "provider": "Paytm Travel",
@@ -402,7 +463,7 @@ def build_ota_comparison(
                 "discount_inr": 0,
                 "total_inr": base + 20,
                 "perk": "Fast UPI checkout & instant cancellation wallet",
-                "redirect_url": "https://tickets.paytm.com/bus",
+                "redirect_url": paytm_bus_url,
             },
             {
                 "provider": "Goibibo Bus",
@@ -412,7 +473,7 @@ def build_ota_comparison(
                 "discount_inr": 0,
                 "total_inr": base + 35,
                 "perk": "Live pickup point pins & goCash savings",
-                "redirect_url": "https://www.goibibo.com/bus/",
+                "redirect_url": goibibo_bus_url,
             },
             {
                 "provider": "MakeMyTrip Bus",
@@ -422,7 +483,7 @@ def build_ota_comparison(
                 "discount_inr": 0,
                 "total_inr": base + 45,
                 "perk": "MySafety hygiene & reschedule protection",
-                "redirect_url": "https://www.makemytrip.com/bus-tickets/",
+                "redirect_url": mmt_bus_url,
             },
         ]
 

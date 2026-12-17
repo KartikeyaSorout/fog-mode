@@ -372,9 +372,21 @@ class FogModeEngineTests(unittest.TestCase):
         abhi_fb = next(o for o in fallback_cmp["offers"] if o["provider"] == "AbhiBus")
         self.assertEqual(abhi_fb["redirect_url"], "https://www.abhibus.com/bus-ticket-booking")
 
-        train_cmp = build_ota_comparison("train", "12015", "NDLS", "JP", 800, now_late.isoformat())
-        goibibo = next(o for o in train_cmp["offers"] if o["provider"] == "Goibibo")
-        self.assertEqual(goibibo["redirect_url"], "https://www.goibibo.com/trains/")
+        train_cmp = build_ota_comparison("train", "12057-CURR", "NDLS", "Chandigarh Jn", 620, now_late.isoformat())
+        tr_urls = {o["provider"]: o["redirect_url"] for o in train_cmp["offers"]}
+        self.assertEqual(tr_urls["EaseMyTrip"], "https://www.easemytrip.com/railways/12057-train/")
+        self.assertEqual(tr_urls["ixigo"], "https://www.ixigo.com/trains/12057")
+        self.assertEqual(tr_urls["Goibibo"], "https://www.goibibo.com/trains/delhi-to-chandigarh-trains/")
+        self.assertIn("srcStn=NDLS", tr_urls["MakeMyTrip"])
+        self.assertIn("destStn=CDG", tr_urls["MakeMyTrip"])
+        self.assertIn("date=20261217", tr_urls["MakeMyTrip"])
+
+        bus_deep = build_ota_comparison("bus", "ZING", "NDLS", "Chandigarh Jn", 900, now_late.isoformat(), "ISBT Kashmiri Gate")
+        b_urls = {o["provider"]: o["redirect_url"] for o in bus_deep["offers"]}
+        self.assertEqual(b_urls["EaseMyTrip Bus"], "https://www.easemytrip.com/bus/delhi-to-chandigarh-bus-tickets/")
+        self.assertEqual(b_urls["Paytm Travel"], "https://tickets.paytm.com/bus/delhi-to-chandigarh-booking")
+        self.assertEqual(b_urls["Goibibo Bus"], "https://www.goibibo.com/buses/delhi-to-chandigarh-bus-tickets/")
+        self.assertEqual(b_urls["MakeMyTrip Bus"], "https://www.makemytrip.com/bus-tickets/delhi-chandigarh-bus.html")
 
 
 if __name__ == "__main__":
