@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import csv
 import gzip
+import json
 import math
 import os
 import shutil
 import sqlite3
 import tempfile
+import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +19,10 @@ from .starter_catalog import STARTER_STATIONS, STARTER_STOPS, STARTER_TRAINS
 _LOCAL_DB_CACHE: sqlite3.Connection | None = None
 _LOCAL_DB_SOURCE: str | None = None
 _CATALOG_MODE: str = "starter_pack"
+_SQLITE_NUMS_CACHE: set[str] | None = None
+_EXTRA_INDEX_CACHE: dict[str, Any] | None = None
+_HF_RUNTIME_STOPS_CACHE: dict[str, list[dict[str, Any]]] = {}
+_HF_RAW_BASE = "https://huggingface.co/datasets/yadavsaurabh/indian-railways-runs/resolve/main/"
 
 # Bidirectional Indian Railways station code aliases (modern IRCTC <-> DataMeet legacy)
 STATION_ALIASES: dict[str, str] = {
@@ -215,13 +222,50 @@ def _build_starter_db(db_path: Path) -> None:
     tmp_path.replace(db_path)
 
 
+def _load_extra_index() -> dict[str, Any]:
+    global _EXTRA_INDEX_CACHE
+    if _EXTRA_INDEX_CACHE is not None:
+        return _EXTRA_INDEX_CACHE
+    gz_path = Path(__file__).resolve().parent / "extra_trains_index.json.gz"
+    if gz_path.exists():
+        try:
+            with gzip.open(gz_path, "rt", encoding="utf-8") as gf:
+                data = json.load(gf)
+            if isinstance(data, dict):
+                _EXTRA_INDEX_CACHE = data
+                return _EXTRA_INDEX_CACHE
+        except Exception:
+            pass
+    _EXTRA_INDEX_CACHE = {"extra_trains": {}, "extra_stations": {}, "existing_hf_paths": {}}
+    return _EXTRA_INDEX_CACHE
+
+
+def _extra_train_to_dict(num: str, arr: list[Any]) -> dict[str, Any]:
+    return {
+        "number": num,
+        "name": arr[0] if len(arr) > 0 and arr[0] else f"Train {num}",
+        "train_type": (arr[1] if len(arr) > 1 and arr[1] else "EXP"),
+        "zone": "",
+        "from_code": arr[2] if len(arr) > 2 and arr[2] else "",
+        "from_name": arr[3] if len(arr) > 3 and arr[3] else (arr[2] if len(arr) > 2 else ""),
+        "to_code": arr[4] if len(arr) > 4 and arr[4] else "",
+        "to_name": arr[5] if len(arr) > 5 and arr[5] else (arr[4] if len(arr) > 4 else ""),
+        "departure": arr[6] if len(arr) > 6 and arr[6] else "",
+        "arrival": arr[7] if len(arr) > 7 and arr[7] else "",
+        "distance": arr[8] if len(arr) > 8 else None,
+        "duration_min": None,
+        "_hf_path": arr[9] if len(arr) > 9 and arr[9] else "",
+    }
+
+
 def _open_ro(path: Path, mode_label: str) -> sqlite3.Connection:
-    global _LOCAL_DB_CACHE, _LOCAL_DB_SOURCE, _CATALOG_MODE
+    global _LOCAL_DB_CACHE, _LOCAL_DB_SOURCE, _CATALOG_MODE, _SQLITE_NUMS_CACHE
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     _LOCAL_DB_CACHE = conn
     _LOCAL_DB_SOURCE = str(path)
     _CATALOG_MODE = mode_label
+    _SQLITE_NUMS_CACHE = None
     return conn
 
 
@@ -267,15 +311,27 @@ def get_db() -> sqlite3.Connection:
     return _open_ro(starter_db, "starter_pack")
 
 
+def _get_sqlite_train_numbers(db: sqlite3.Connection) -> set[str]:
+    global _SQLITE_NUMS_CACHE
+    if _SQLITE_NUMS_CACHE is None:
+        _SQLITE_NUMS_CACHE = {r[0] for r in db.execute("SELECT number FROM trains").fetchall()}
+    return _SQLITE_NUMS_CACHE
+
+
 def get_catalog_stats() -> dict[str, Any]:
     db = get_db()
-    st_cnt = db.execute("SELECT COUNT(*) FROM stations").fetchone()[0]
-    tr_cnt = db.execute("SELECT COUNT(*) FROM trains").fetchone()[0]
-    sp_cnt = db.execute("SELECT COUNT(*) FROM stops").fetchone()[0]
+    st_cnt = int(db.execute("SELECT COUNT(*) FROM stations").fetchone()[0])
+    tr_cnt = int(db.execute("SELECT COUNT(*) FROM trains").fetchone()[0])
+    sp_cnt = int(db.execute("SELECT COUNT(*) FROM stops").fetchone()[0])
+    extra = _load_extra_index()
+    extra_tr = extra.get("extra_trains") or {}
+    if extra_tr:
+        sql_nums = _get_sqlite_train_numbers(db)
+        tr_cnt = len(sql_nums | set(extra_tr) | set(_STARTER_TRAINS_MAP))
     return {
-        "stations": int(st_cnt),
-        "trains": int(tr_cnt),
-        "stops": int(sp_cnt),
+        "stations": st_cnt,
+        "trains": tr_cnt,
+        "stops": sp_cnt,
         "source": _CATALOG_MODE,
     }
 
@@ -330,6 +386,11 @@ def get_station(code: str) -> dict[str, Any] | None:
     for cand in expand_station_codes(c):
         if cand in _STARTER_STATIONS_MAP:
             return dict(_STARTER_STATIONS_MAP[cand])
+    extra_st = (_load_extra_index().get("extra_stations") or {})
+    for cand in expand_station_codes(c):
+        if cand in extra_st:
+            row = extra_st[cand]
+            return {"code": cand, "name": row[0] or cand, "state": "", "zone": "", "lat": row[1], "lon": row[2]}
     return None
 
 
@@ -393,62 +454,127 @@ def search_stations(query: str, limit: int = 20) -> list[dict[str, Any]]:
     return results[:limit]
 
 
-def search_trains(query: str, limit: int = 20) -> list[dict[str, Any]]:
+def search_trains(query: str, limit: int = 50) -> list[dict[str, Any]]:
     q = (query or "").strip()
     db = get_db()
+    extra_tr = _load_extra_index().get("extra_trains") or {}
     if not q:
-        rows = db.execute(
-            "SELECT * FROM trains WHERE number IN ('12301','12302','12215','12951','12002','12417','12555','12393','12015','12423','22691','12627','12005','12309','12801') ORDER BY number LIMIT ?",
-            (limit,),
-        ).fetchall()
-        out = [dict(r) for r in rows]
-        seen = {t["number"] for t in out}
-        for num in ("22436", "22435", "20171", "12215"):
-            if num not in seen and num in _STARTER_TRAINS_MAP and len(out) < limit:
-                out.append(dict(_STARTER_TRAINS_MAP[num]))
+        featured_nums = (
+            "12301", "12302", "12215", "12951", "12002", "12417", "12555", "12393",
+            "12015", "12423", "22691", "12627", "12005", "12309", "12801", "12621",
+            "12839", "12723", "12903", "12313", "22439", "22436", "22435", "20171",
+            "22221", "20501", "20901", "22447", "22426", "15557",
+        )
+        ph = ",".join("?" for _ in featured_nums)
+        rows = db.execute(f"SELECT * FROM trains WHERE number IN ({ph})", featured_nums).fetchall()
+        by_num = {r["number"]: dict(r) for r in rows}
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for num in featured_nums:
+            tr = by_num.get(num) or (_STARTER_TRAINS_MAP.get(num) and dict(_STARTER_TRAINS_MAP[num])) or (
+                _extra_train_to_dict(num, extra_tr[num]) if num in extra_tr else None
+            )
+            if tr and num not in seen:
+                tr.pop("_hf_path", None)
+                out.append(tr)
                 seen.add(num)
+                if len(out) >= limit:
+                    break
         return out
 
     qu = q.upper()
     like = f"%{q}%"
+    num_like = f"%{qu}%"
     rows = db.execute(
         """
         SELECT *,
                CASE
                  WHEN number = ? THEN 0
                  WHEN number LIKE ? THEN 1
-                 WHEN UPPER(name) LIKE ? THEN 2
+                 WHEN UPPER(name) LIKE ? OR from_code = ? OR to_code = ? THEN 2
                  ELSE 3
                END AS rank
         FROM trains
-        WHERE number LIKE ? OR name LIKE ? OR from_name LIKE ? OR to_name LIKE ?
+        WHERE number LIKE ? OR name LIKE ? OR from_code LIKE ? OR to_code LIKE ? OR from_name LIKE ? OR to_name LIKE ?
         ORDER BY rank, number
         LIMIT ?
         """,
-        (qu, f"{qu}%", f"{qu}%", f"{qu}%", like, like, like, limit),
+        (qu, f"{qu}%", f"{qu}%", qu, qu, num_like, like, num_like, num_like, like, like, limit),
     ).fetchall()
-    out = [dict(r) for r in rows]
-    seen = {t["number"] for t in out}
+    scored: list[tuple[int, str, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for r in rows:
+        d = dict(r)
+        rk = int(d.pop("rank", 3))
+        seen.add(d["number"])
+        scored.append((rk, d["number"], d))
 
-    # Merge supplemental modern trains (Vande Bharat / Amrit Bharat / Garib Rath) not in SQLite
     ql = q.lower()
+    ql_tokens = [tok for tok in ql.split() if tok]
+
+    def _score_candidate(num: str, tr: dict[str, Any]) -> int | None:
+        if num == qu:
+            return 0
+        if num.startswith(qu):
+            return 1
+        fc = (tr.get("from_code") or "").upper()
+        tc = (tr.get("to_code") or "").upper()
+        nm = (tr.get("name") or "").lower()
+        if nm.startswith(ql) or fc == qu or tc == qu:
+            return 2
+        hay = f"{num} {nm} {fc} {tc} {(tr.get('from_name') or '').lower()} {(tr.get('to_name') or '').lower()}"
+        if ql in hay or (len(ql_tokens) > 1 and all(tok in hay for tok in ql_tokens)):
+            return 3
+        return None
+
     for num, tr in _STARTER_TRAINS_MAP.items():
         if num in seen:
             continue
-        if (
-            num.startswith(qu)
-            or qu in num
-            or ql in tr["name"].lower()
-            or ql in tr["from_name"].lower()
-            or ql in tr["to_name"].lower()
-            or qu == tr["from_code"]
-            or qu == tr["to_code"]
-        ):
-            out.append(dict(tr))
+        rk = _score_candidate(num, tr)
+        if rk is not None:
             seen.add(num)
-            if len(out) >= limit:
-                break
-    return out[:limit]
+            scored.append((rk, num, dict(tr)))
+
+    # Search full ~11k extra index (HF 12,935 + RailVaani 4,678) across all non-SQLite trains
+    for num, arr in extra_tr.items():
+        if num in seen:
+            continue
+        # Fast prefilter on number and uppercase raw strings before building dict
+        raw_nm = arr[0] or ""
+        raw_fc = arr[2] or ""
+        raw_fn = arr[3] or ""
+        raw_tc = arr[4] or ""
+        raw_tn = arr[5] or ""
+        if ql not in num.lower() and ql not in raw_nm.lower() and qu not in raw_fc and qu not in raw_tc and ql not in raw_fn.lower() and ql not in raw_tn.lower():
+            if len(ql_tokens) <= 1:
+                continue
+            hay_fast = f"{num} {raw_nm} {raw_fc} {raw_fn} {raw_tc} {raw_tn}".lower()
+            if not all(tok in hay_fast for tok in ql_tokens):
+                continue
+        tr = _extra_train_to_dict(num, arr)
+        tr.pop("_hf_path", None)
+        rk = _score_candidate(num, tr)
+        if rk is not None:
+            seen.add(num)
+            scored.append((rk, num, tr))
+
+    # Multi-word queries against SQLite rows when exact phrase missed
+    if len(ql_tokens) > 1 and len(scored) < limit:
+        t0_like = f"%{ql_tokens[0]}%"
+        extra_sql = db.execute(
+            "SELECT * FROM trains WHERE name LIKE ? OR from_name LIKE ? OR to_name LIKE ? LIMIT 150",
+            (t0_like, t0_like, t0_like),
+        ).fetchall()
+        for r in extra_sql:
+            d = dict(r)
+            if d["number"] in seen:
+                continue
+            if _score_candidate(d["number"], d) is not None:
+                seen.add(d["number"])
+                scored.append((3, d["number"], d))
+
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in scored[:limit]]
 
 
 def _commercial_halts(stops: list[dict[str, Any]], keep_codes: set[str] | None = None) -> list[dict[str, Any]]:
@@ -465,6 +591,160 @@ def _commercial_halts(stops: list[dict[str, Any]], keep_codes: set[str] | None =
         or s.get("station_code") in keep
     ]
     return halts if len(halts) >= 2 else stops
+
+
+def _parse_hf_schedule_csv(csv_text: str, train_no: str, truncated: bool = False) -> list[dict[str, Any]]:
+    lines = csv_text.splitlines()
+    if truncated and len(lines) > 1:
+        lines = lines[:-1]
+    if len(lines) < 2:
+        return []
+    by_date: dict[str, list[tuple[int, dict[str, str]]]] = {}
+    for idx, row in enumerate(csv.DictReader(lines)):
+        d = (row.get("date") or "").strip()
+        if d:
+            by_date.setdefault(d, []).append((idx, row))
+    if not by_date:
+        return []
+
+    chosen_date = next(
+        (d for d, rows in by_date.items() if sum(1 for _, r in rows if (r.get("halts_here") or "").strip() == "1" and (r.get("seq") or "").strip().isdigit()) >= 2),
+        next(iter(by_date)),
+    )
+    start_dt = None
+    try:
+        start_dt = datetime.strptime(chosen_date, "%Y-%m-%d").date()
+    except Exception:
+        pass
+
+    seen: dict[str, tuple[int, int, dict[str, str]]] = {}
+    for idx, r in by_date[chosen_date]:
+        if (r.get("halts_here") or "").strip() != "1":
+            continue
+        code = (r.get("station_code") or "").strip().upper()
+        seq_s = (r.get("seq") or "").strip()
+        if code and seq_s.isdigit() and code not in seen:
+            seen[code] = (int(seq_s), idx, r)
+
+    ordered = sorted(seen.values(), key=lambda x: (x[0], x[1]))
+    if not ordered:
+        return []
+
+    stops: list[dict[str, Any]] = []
+    prev_mins = -1
+    cur_day = 1
+    for seq_idx, (_, _, r) in enumerate(ordered, start=1):
+        code = (r.get("station_code") or "").strip().upper()
+        arr = ((r.get("sch_arrival") or "").strip()[:5]) or None
+        dep = ((r.get("sch_departure") or "").strip()[:5]) or None
+        day = None
+        dstr = (r.get("sch_arrival_date") or r.get("sch_departure_date") or "").strip()
+        if start_dt and dstr:
+            try:
+                day = max(1, (datetime.strptime(dstr, "%d %b %Y").date() - start_dt).days + 1)
+            except Exception:
+                day = None
+        if day is None:
+            ref = arr or dep or "00:00"
+            parts = ref.split(":")
+            mins = (int(parts[0]) * 60 + int(parts[1])) if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit() else 0
+            if prev_mins >= 0 and mins + 60 < prev_mins:
+                cur_day += 1
+            prev_mins = mins
+            day = cur_day
+
+        st = get_station(code)
+        lat = st.get("lat") if st else None
+        lon = st.get("lon") if st else None
+        if lat is None and (r.get("lat") or "").strip() and (r.get("lng") or "").strip():
+            try:
+                lat, lon = round(float(r["lat"]), 5), round(float(r["lng"]), 5)
+            except Exception:
+                pass
+        stops.append({
+            "train_number": train_no,
+            "seq": seq_idx,
+            "station_code": code,
+            "station_name": (st.get("name") if st else None) or code,
+            "arrival": None if seq_idx == 1 else (arr or dep),
+            "departure": None if seq_idx == len(ordered) else (dep or arr),
+            "day": day,
+            "state": st.get("state", "") if st else "",
+            "zone": st.get("zone", "") if st else "",
+            "lat": lat,
+            "lon": lon,
+        })
+    return stops
+
+
+def _hydrate_extra_train_stops(tno: str, tr: dict[str, Any], hf_path: str) -> list[dict[str, Any]]:
+    if tno in _HF_RUNTIME_STOPS_CACHE:
+        return [dict(s) for s in _HF_RUNTIME_STOPS_CACHE[tno]]
+
+    cache_dir = Path(tempfile.gettempdir()) / "fog_hf_stops_cache"
+    cache_file = cache_dir / f"{tno}.json"
+    if cache_file.exists():
+        try:
+            loaded = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, list) and loaded:
+                _HF_RUNTIME_STOPS_CACHE[tno] = loaded
+                return [dict(s) for s in loaded]
+        except Exception:
+            pass
+
+    if hf_path and os.environ.get("FOG_OFFLINE_ONLY", "") != "1":
+        try:
+            req = urllib.request.Request(
+                _HF_RAW_BASE + hf_path.lstrip("/"),
+                headers={"Range": "bytes=0-65535", "User-Agent": "FogModeCatalog/1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                raw_text = resp.read().decode("utf-8", "replace")
+                stops = _parse_hf_schedule_csv(raw_text, tno, truncated=(resp.status == 206))
+                if stops:
+                    _HF_RUNTIME_STOPS_CACHE[tno] = stops
+                    try:
+                        cache_dir.mkdir(parents=True, exist_ok=True)
+                        cache_file.write_text(json.dumps(stops), encoding="utf-8")
+                    except Exception:
+                        pass
+                    return [dict(s) for s in stops]
+        except Exception:
+            pass
+
+    # Clean 2-stop origin->destination fallback for RailVaani specials / offline mode
+    fc = tr.get("from_code") or "ORIG"
+    tc = tr.get("to_code") or "DEST"
+    st_f = get_station(fc)
+    st_t = get_station(tc)
+    return [
+        {
+            "train_number": tno,
+            "seq": 1,
+            "station_code": fc,
+            "station_name": (st_f.get("name") if st_f else None) or tr.get("from_name") or fc,
+            "arrival": None,
+            "departure": tr.get("departure") or "08:00",
+            "day": 1,
+            "state": st_f.get("state", "") if st_f else "",
+            "zone": st_f.get("zone", "") if st_f else "",
+            "lat": st_f.get("lat") if st_f else None,
+            "lon": st_f.get("lon") if st_f else None,
+        },
+        {
+            "train_number": tno,
+            "seq": 2,
+            "station_code": tc,
+            "station_name": (st_t.get("name") if st_t else None) or tr.get("to_name") or tc,
+            "arrival": tr.get("arrival") or "20:00",
+            "departure": None,
+            "day": 1,
+            "state": st_t.get("state", "") if st_t else "",
+            "zone": st_t.get("zone", "") if st_t else "",
+            "lat": st_t.get("lat") if st_t else None,
+            "lon": st_t.get("lon") if st_t else None,
+        },
+    ]
 
 
 def get_train_with_stops(train_no: str, include_passing: bool = False) -> dict[str, Any] | None:
@@ -498,6 +778,17 @@ def get_train_with_stops(train_no: str, include_passing: bool = False) -> dict[s
             "train": dict(_STARTER_TRAINS_MAP[tno]),
             "stops": st_list,
             "all_stops_count": len(st_list),
+        }
+
+    extra_tr = _load_extra_index().get("extra_trains") or {}
+    if tno in extra_tr:
+        tr_dict = _extra_train_to_dict(tno, extra_tr[tno])
+        hf_path = tr_dict.pop("_hf_path", "")
+        stops = _hydrate_extra_train_stops(tno, tr_dict, hf_path)
+        return {
+            "train": tr_dict,
+            "stops": stops,
+            "all_stops_count": len(stops),
         }
     return None
 
@@ -546,8 +837,8 @@ def find_connecting_trains(
             JOIN trains t ON t.number = s1.train_number
             WHERE s1.station_code IN ({f_ph})
               AND s2.station_code IN ({t_ph})
-              AND (s1.arrival IS NULL OR s1.departure IS NULL OR s1.arrival != s1.departure)
-              AND (s2.arrival IS NULL OR s2.departure IS NULL OR s2.arrival != s2.departure)
+              AND (s1.seq = 1 OR s1.arrival IS NULL OR s1.departure IS NULL OR s1.arrival != s1.departure)
+              AND (s2.departure IS NULL OR s2.arrival IS NULL OR s2.arrival != s2.departure)
             {order_clause}
             LIMIT ?
         """
@@ -563,7 +854,7 @@ def find_connecting_trains(
             JOIN trains t ON t.number = s1.train_number
             WHERE s1.station_code IN ({f_ph})
               AND s1.departure IS NOT NULL
-              AND (s1.arrival IS NULL OR s1.arrival != s1.departure)
+              AND (s1.seq = 1 OR s1.arrival IS NULL OR s1.arrival != s1.departure)
             {order_clause}
             LIMIT ?
         """
@@ -608,6 +899,41 @@ def find_connecting_trains(
             }
         )
         seen.add(num)
+
+    # Also check direct OD matches from extra_trains_index (helps Lambda when S3 DB has base 5.2k trains)
+    if len(out) < limit:
+        extra_tr = _load_extra_index().get("extra_trains") or {}
+        for num, arr in extra_tr.items():
+            if num in seen:
+                continue
+            fc = arr[2] or ""
+            tc = arr[4] or ""
+            if fc not in fc_set:
+                continue
+            if tc_set and not tc_set.intersection(fc_set) and tc not in tc_set:
+                continue
+            tr_d = _extra_train_to_dict(num, arr)
+            out.append(
+                {
+                    "number": num,
+                    "name": tr_d["name"],
+                    "train_type": tr_d["train_type"],
+                    "from_code": fc,
+                    "to_code": tc,
+                    "to_name": tr_d["to_name"],
+                    "dep_station": fc,
+                    "dep_station_name": tr_d["from_name"],
+                    "dep_time": tr_d["departure"] or "08:00",
+                    "dep_day": 1,
+                    "arr_station": tc,
+                    "arr_station_name": tr_d["to_name"],
+                    "arr_time": tr_d["arrival"] or "20:00",
+                    "arr_day": 1,
+                }
+            )
+            seen.add(num)
+            if len(out) >= limit:
+                break
 
     if after_hhmm:
         out.sort(key=lambda r: (0 if (r.get("dep_time") or "") >= after_hhmm else 1, r.get("dep_time") or ""))

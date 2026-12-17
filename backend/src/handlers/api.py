@@ -364,11 +364,11 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
     if method == "GET" and path == "/catalog/stations":
         q = qs.get("q", "")
-        return _resp(200, {"stations": search_stations(q, limit=25)})
+        return _resp(200, {"stations": search_stations(q, limit=40)})
 
     if method == "GET" and path == "/catalog/trains":
         q = qs.get("q", "")
-        return _resp(200, {"trains": search_trains(q, limit=25)})
+        return _resp(200, {"trains": search_trains(q, limit=60)})
 
     if method == "GET" and path.startswith("/catalog/trains/"):
         tno = path.split("/")[-1].strip()

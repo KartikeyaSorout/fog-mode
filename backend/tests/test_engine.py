@@ -309,6 +309,45 @@ class FogModeEngineTests(unittest.TestCase):
         self.assertIsNotNone(ev_chart.minutes_to_cutoff)
         self.assertLessEqual(ev_chart.minutes_to_cutoff, 25)
 
+    def test_full_16k_catalog_search_and_hf_stop_parser(self) -> None:
+        from fog_core.catalog import (
+            _parse_hf_schedule_csv,
+            build_train_telemetry_from_catalog,
+            find_connecting_trains,
+            get_catalog_stats,
+            search_trains,
+        )
+
+        # Synthetic HF CSV sample verifies halts_here=1 filter, dedup, origin arrival=None, terminus departure=None
+        sample_csv = "\n".join([
+            "date,train_no,train_name,train_type,seq,station_code,halts_here,sch_arrival,sch_arrival_date,sch_departure,sch_departure_date,act_arrival,act_arrival_date,act_departure,act_departure_date,delay_arrival_min,delay_departure_min,platform,distance_km,lat,lng,departed,reported,reported_at",
+            "2020-01-26,22439,VANDE BHARAT EX,MEX,0,NDLS,1,06:00,26 Jan 2020,06:00,26 Jan 2020,,,,,,,,,,,0,0,",
+            "2020-01-26,22439,VANDE BHARAT EX,MEX,35,UMB,1,08:08,26 Jan 2020,08:10,26 Jan 2020,,,,,,,,,,,0,0,",
+            "2020-01-26,22439,VANDE BHARAT EX,MEX,98,BBMN,0,12:31,26 Jan 2020,12:31,26 Jan 2020,,,,,,,,,,,0,0,",
+            "2020-01-26,22439,VANDE BHARAT EX,MEX,99,JAT,1,12:38,26 Jan 2020,12:40,26 Jan 2020,,,,,,,,,,,0,0,",
+            "2020-01-26,22439,VANDE BHARAT EX,MEX,,VJPJ,0,12:24,26 Jan 2020,12:24,26 Jan 2020,,,,,,,,,,,0,0,",
+            "2020-01-26,22439,VANDE BHARAT EX,MEX,98,JAT,1,12:43,26 Jan 2020,12:45,26 Jan 2020,,,,,,,,,,,0,0,",
+            "2020-01-26,22439,VANDE BHARAT EX,MEX,106,SVDK,1,14:20,26 Jan 2020,14:20,26 Jan 2020,,,,,,,,,,,0,0,",
+        ])
+        parsed = _parse_hf_schedule_csv(sample_csv, "22439")
+        codes = [s["station_code"] for s in parsed]
+        self.assertEqual(codes, ["NDLS", "UMB", "JAT", "SVDK"])
+        self.assertIsNone(parsed[0]["arrival"])
+        self.assertIsNone(parsed[-1]["departure"])
+
+        stats = get_catalog_stats()
+        if stats["trains"] >= 10000:
+            self.assertGreaterEqual(stats["trains"], 16000)
+            for num in ("22439", "22221", "20501", "20901", "15557", "01001"):
+                hits = search_trains(num, limit=10)
+                self.assertTrue(any(h["number"] == num for h in hits), f"Missing train {num} in search_trains")
+            tel_22439 = build_train_telemetry_from_catalog("22439", "NDLS", "SVDK", self.now)
+            self.assertIsNotNone(tel_22439)
+            self.assertEqual(tel_22439["boarding_station"], "NDLS")
+            self.assertEqual(tel_22439["interchange_station"], "SVDK")
+            conns_katra = find_connecting_trains("NDLS", "SVDK", limit=15)
+            self.assertTrue(any(c["number"] == "22439" for c in conns_katra))
+
 
 if __name__ == "__main__":
     unittest.main()
