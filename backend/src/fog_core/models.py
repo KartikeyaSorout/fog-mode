@@ -18,6 +18,10 @@ TicketStatus = Literal["CNF", "RAC", "WL", "BUS_FLEX", "BUS_NONREF"]
 TrainPriority = Literal["PREMIUM", "EXPRESS"]
 
 
+AlertChannel = Literal["SILENT", "IN_APP", "URGENT_SNS"]
+CrowdLevel = Literal["normal", "heavy"]
+
+
 @dataclass
 class TrainTelemetry:
     train_no: str
@@ -40,6 +44,8 @@ class TrainTelemetry:
     assigned_platform: int | None = None
     boarded: bool = True
     polled_heartbeat_iso: str | None = None
+    last_station_sched_iso: str | None = None
+    crowd_level: CrowdLevel = "normal"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -118,6 +124,8 @@ class BackupOption:
     availability_tag: str  # e.g., CURR_AVBL, CNF, RAC, VOLVO_AC
     transfer_from_interchange: str
     recommended_safety: str = "SAFE_POST_P90"
+    live_delay_min: int = 0
+    effective_departure_iso: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -133,19 +141,27 @@ class TripEvaluation:
     trip_id: str
     evaluated_at_iso: str
     physical_state: PhysicalState
+    raw_physical_state: PhysicalState
     action: ActionRecommendation
+    alert_channel: AlertChannel
+    alert_rationale: str
     miss_probability: float
     staleness_min: int
     is_stale: bool
     reported_delay_min: int
     implied_min_delay_min: int
     probe_drag_min: int
+    uncertainty_min: int
     eta_p10_iso: str
     eta_p50_iso: str
     eta_p90_iso: str
     leg2_etd_iso: str
     transfer_min_min: int
     transfer_max_min: int
+    transfer_p10_min: int
+    transfer_p50_min: int
+    transfer_p90_min: int
+    platform_reassignment_risk: bool
     transfer_regime: str
     transfer_breakdown: dict[str, Any]
     margin_best_min: int
@@ -156,6 +172,7 @@ class TripEvaluation:
     next_cutoff_label: str | None
     minutes_to_cutoff: int | None
     is_sunk_cost: bool
+    ev_wait_vs_act: dict[str, Any]
     total_viable_seats: int
     seat_burn_rate_per_hr: float
     time_to_sellout_min: int | None
@@ -165,6 +182,7 @@ class TripEvaluation:
     sms_payload: str
     viable_backups: list[dict[str, Any]]
     alert_worthy: bool
+    next_decision_check_iso: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

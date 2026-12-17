@@ -19,6 +19,16 @@ export default function CompareFaresModal({ open, onClose, initialBackup = null,
 
   useEffect(() => {
     if (!open) return;
+    setFromCode(defaultFrom);
+    setFromQuery(defaultFrom);
+    setToCode(defaultTo);
+    setToQuery(defaultTo);
+    setToCity(defaultTo);
+    if (initialBackup?.mode) setMode(initialBackup.mode);
+  }, [open, defaultFrom, defaultTo, initialBackup]);
+
+  useEffect(() => {
+    if (!open) return;
     if (initialBackup) return; // Single backup view doesn't need route fetch initially
     let active = true;
     (async () => {
@@ -39,24 +49,51 @@ export default function CompareFaresModal({ open, onClose, initialBackup = null,
 
   useEffect(() => {
     if (!open || initialBackup) return;
+    let active = true;
     const t = setTimeout(async () => {
       try {
         const res = await api.searchStations(fromQuery);
-        setFromStations(res.stations || []);
+        if (!active) return;
+        const list = res.stations || [];
+        setFromStations(list);
+        const qUp = fromQuery.trim().toUpperCase();
+        if (qUp && list.length > 0) {
+          const exact = list.find((s) => s.code === qUp || s.name.toUpperCase() === qUp);
+          const picked = exact || (!list.some((s) => s.code === fromCode) ? list[0] : null);
+          if (picked && picked.code !== fromCode) setFromCode(picked.code);
+        }
       } catch (_) {}
     }, 220);
-    return () => clearTimeout(t);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [fromQuery, open, initialBackup]);
 
   useEffect(() => {
     if (!open || initialBackup) return;
+    let active = true;
     const t = setTimeout(async () => {
       try {
         const res = await api.searchStations(toQuery);
-        setToStations(res.stations || []);
+        if (!active) return;
+        const list = res.stations || [];
+        setToStations(list);
+        const qUp = toQuery.trim().toUpperCase();
+        if (qUp && list.length > 0) {
+          const exact = list.find((s) => s.code === qUp || s.name.toUpperCase() === qUp);
+          const picked = exact || (!list.some((s) => s.code === toCode) ? list[0] : null);
+          if (picked && picked.code !== toCode) {
+            setToCode(picked.code);
+            setToCity(picked.name);
+          }
+        }
       } catch (_) {}
     }, 220);
-    return () => clearTimeout(t);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [toQuery, open, initialBackup]);
 
   const runCompare = async (overrideMode = mode) => {

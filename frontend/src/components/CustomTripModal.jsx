@@ -62,28 +62,68 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
     };
   }, [open]);
 
-  // Search trains across all 5,208 real trains
+  // Search trains across all 5,208+ real trains and auto-sync selection on exact/single match
   useEffect(() => {
     if (!open) return;
+    let active = true;
     const t = setTimeout(async () => {
       try {
         const res = await api.searchTrains(trainQuery);
-        setTrainResults(res.trains || []);
+        if (!active) return;
+        const list = res.trains || [];
+        setTrainResults(list);
+        const qClean = trainQuery.trim();
+        const exact = list.find((tr) => tr.number === qClean);
+        const curMissing = list.length > 0 && !list.some((tr) => tr.number === form.train_no);
+        if (exact && exact.number !== form.train_no) {
+          handlePickTrain(exact.number);
+        } else if (curMissing) {
+          handlePickTrain(list[0].number);
+        } else if (list.length === 0 && /^\d{4,5}$/.test(qClean) && qClean !== form.train_no) {
+          setSelectedTrainInfo(null);
+          setForm((p) => ({
+            ...p,
+            train_no: qClean,
+            train_name: `Train ${qClean}`,
+          }));
+        }
       } catch (_) {}
     }, 220);
-    return () => clearTimeout(t);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [trainQuery, open]);
 
-  // Search stations across all 8,990 real stations
+  // Search stations across all 8,990 real stations and sync destination state
   useEffect(() => {
     if (!open) return;
+    let active = true;
     const t = setTimeout(async () => {
       try {
         const res = await api.searchStations(destQuery);
-        setDestStations(res.stations || []);
+        if (!active) return;
+        const list = res.stations || [];
+        setDestStations(list);
+        const qUp = destQuery.trim().toUpperCase();
+        if (qUp && list.length > 0) {
+          const exact = list.find((st) => st.code === qUp || st.name.toUpperCase() === qUp);
+          const curMissing = !list.some((st) => st.code === form.destination_station);
+          const picked = exact || (curMissing ? list[0] : null);
+          if (picked && picked.code !== form.destination_station) {
+            setForm((p) => ({
+              ...p,
+              destination_station: picked.code,
+              destination_city: picked.name,
+            }));
+          }
+        }
       } catch (_) {}
     }, 220);
-    return () => clearTimeout(t);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [destQuery, open]);
 
   // Refresh connecting trains & bus hubs whenever interchange or destination changes
@@ -92,22 +132,45 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
     let active = true;
     (async () => {
       try {
-        const res = await api.getConnections(form.interchange_station, form.destination_station);
+        const xferStop = stops.find((s) => s.station_code === form.interchange_station);
+        const afterHhmm = xferStop ? (xferStop.arrival || xferStop.departure || '') : '';
+        const res = await api.getConnections(form.interchange_station, form.destination_station, afterHhmm);
         if (!active) return;
-        setConnTrains(res.trains || []);
-        setBusHubs(res.bus_hubs || []);
-        if (form.leg2_type === 'bus' && res.bus_hubs?.length) {
-          const valid = res.bus_hubs.some((b) => b.hub === form.leg2_departure_station);
-          if (!valid) {
-            set('leg2_departure_station', res.bus_hubs[0].hub);
-          }
+        const trs = res.trains || [];
+        const hubs = res.bus_hubs || [];
+        setConnTrains(trs);
+        setBusHubs(hubs);
+        if (form.leg2_type === 'train') {
+          setForm((p) => {
+            const updates = { ...p, leg2_departure_station: p.interchange_station };
+            if (trs.length > 0 && !trs.some((x) => x.number === p.leg2_service_id)) {
+              updates.leg2_service_id = trs[0].number;
+            } else if (trs.length === 0 && p.leg2_service_id === 'ZING-CDG-2345') {
+              updates.leg2_service_id = '';
+            }
+            return updates;
+          });
+        } else if (form.leg2_type === 'bus' && hubs.length) {
+          setForm((p) => {
+            const validHub = hubs.some((b) => b.hub === p.leg2_departure_station);
+            const nextHub = validHub ? p.leg2_departure_station : hubs[0].hub;
+            const nextId =
+              p.leg2_service_id === 'ZING-CDG-2345' && p.destination_station !== 'CDG'
+                ? `BUS-${p.destination_station || 'NEXT'}`
+                : p.leg2_service_id;
+            return {
+              ...p,
+              leg2_departure_station: nextHub,
+              leg2_service_id: nextId,
+            };
+          });
         }
       } catch (_) {}
     })();
     return () => {
       active = false;
     };
-  }, [form.interchange_station, form.destination_station, form.leg2_type, open]);
+  }, [form.interchange_station, form.destination_station, form.leg2_type, open, stops]);
 
   const handlePickTrain = async (trainNo) => {
     try {
@@ -203,16 +266,22 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
                   value={form.train_no}
                   onChange={(e) => handlePickTrain(e.target.value)}
                 >
-                  {trainResults.map((tr) => (
-                    <option key={tr.number} value={tr.number}>
-                      {tr.number} — {tr.name} ({tr.from_code} &rarr; {tr.to_code})
+                  {trainResults.length > 0 ? (
+                    trainResults.map((tr) => (
+                      <option key={tr.number} value={tr.number}>
+                        {tr.number} — {tr.name} ({tr.from_code} &rarr; {tr.to_code})
+                      </option>
+                    ))
+                  ) : (
+                    <option value={form.train_no}>
+                      {form.train_no} — Custom / Unlisted Train
                     </option>
-                  ))}
+                  )}
                 </select>
               </div>
             </div>
 
-            {stops.length > 0 && (
+            {(stops.length > 0 || destStations.length > 0) && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="flex flex-col gap-1">
                   <label htmlFor="trip-boarding" className="font-semibold text-slate-700">
@@ -223,11 +292,28 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
                     name="boarding_station"
                     className="h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
                     value={form.boarding_station}
-                    onChange={(e) => set('boarding_station', e.target.value)}
+                    onChange={(e) => {
+                      const nextBoard = e.target.value;
+                      const activeStops = stops.length > 0 ? stops : destStations.map((s, i) => ({ seq: i, station_code: s.code, station_name: s.name }));
+                      const bIdx = activeStops.findIndex((s) => s.station_code === nextBoard);
+                      const iIdx = activeStops.findIndex((s) => s.station_code === form.interchange_station);
+                      if (stops.length > 0 && bIdx >= 0 && iIdx >= 0 && bIdx >= iIdx) {
+                        setForm((p) => ({
+                          ...p,
+                          boarding_station: nextBoard,
+                          interchange_station: activeStops[activeStops.length - 1].station_code,
+                        }));
+                      } else {
+                        set('boarding_station', nextBoard);
+                      }
+                    }}
                   >
-                    {stops.slice(0, Math.max(1, stops.length - 1)).map((s) => (
+                    {(stops.length > 0
+                      ? stops.slice(0, Math.max(1, stops.length - 1))
+                      : destStations.map((s, i) => ({ seq: i, station_code: s.code, station_name: s.name }))
+                    ).map((s) => (
                       <option key={`${s.seq}-${s.station_code}`} value={s.station_code}>
-                        {s.station_code} — {s.station_name} ({(s.departure || s.arrival || '').slice(0, 5)})
+                        {s.station_code} — {s.station_name}{(s.departure || s.arrival) ? ` (${(s.departure || s.arrival || '').slice(0, 5)})` : ''}
                       </option>
                     ))}
                   </select>
@@ -244,9 +330,12 @@ export default function CustomTripModal({ open, onClose, onCreate, busy }) {
                     value={form.interchange_station}
                     onChange={(e) => set('interchange_station', e.target.value)}
                   >
-                    {stops.slice(1).map((s) => (
+                    {(stops.length > 0
+                      ? stops.slice(1)
+                      : destStations.map((s, i) => ({ seq: i, station_code: s.code, station_name: s.name }))
+                    ).map((s) => (
                       <option key={`${s.seq}-${s.station_code}`} value={s.station_code}>
-                        {s.station_code} — {s.station_name} ({(s.arrival || s.departure || '').slice(0, 5)})
+                        {s.station_code} — {s.station_name}{(s.arrival || s.departure) ? ` (${(s.arrival || s.departure || '').slice(0, 5)})` : ''}
                       </option>
                     ))}
                   </select>

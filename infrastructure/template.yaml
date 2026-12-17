@@ -15,6 +15,13 @@ Parameters:
   CatalogKey:
     Type: String
     Default: catalog/rail_catalog.db.gz
+  AdminApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+
+Conditions:
+  HasCatalogBucket: !Not [!Equals [!Ref CatalogBucket, ""]]
 
 Resources:
   # ---------------------------------------------------------------------------
@@ -34,6 +41,10 @@ Resources:
           AttributeType: S
         - AttributeName: GSI1SK
           AttributeType: S
+        - AttributeName: GSI2PK
+          AttributeType: S
+        - AttributeName: GSI2SK
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
@@ -48,6 +59,14 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+        - IndexName: GSI2
+          KeySchema:
+            - AttributeName: GSI2PK
+              KeyType: HASH
+            - AttributeName: GSI2SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
       StreamSpecification:
         StreamViewType: NEW_AND_OLD_IMAGES
       TimeToLiveSpecification:
@@ -55,13 +74,24 @@ Resources:
         Enabled: true
 
   # ---------------------------------------------------------------------------
-  # 2. Amazon SNS Topic (Email / Push / Transactional Alert Bus)
+  # 2. Amazon SNS Topic + Custom EventBridge Bus + SQS DLQ
   # ---------------------------------------------------------------------------
   AlertsTopic:
     Type: AWS::SNS::Topic
     Properties:
       TopicName: !Sub "${ProjectName}-alerts"
       DisplayName: "Fog Mode Alert"
+
+  FogModeEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub "${ProjectName}-bus"
+
+  AlertDispatcherDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${ProjectName}-alert-dlq"
+      MessageRetentionPeriod: 345600
 
   # ---------------------------------------------------------------------------
   # 3. Alert Dispatcher Lambda (SNS Topic + Guarded 2G SMS)
@@ -119,6 +149,30 @@ Resources:
           FOG_TABLE_NAME: !Ref FogModeTable
           ALERTS_TOPIC_ARN: !Ref AlertsTopic
 
+  DispatcherBusRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${ProjectName}-alert-router"
+      EventBusName: !Ref FogModeEventBus
+      Description: "Routes FogAlertTriggered events from Decision Engine to SNS Dispatcher with DLQ"
+      EventPattern:
+        source: ["fogmode.decision"]
+        detail-type: ["FogAlertTriggered"]
+      State: ENABLED
+      Targets:
+        - Id: DispatcherTarget
+          Arn: !GetAtt DispatcherFunction.Arn
+          DeadLetterConfig:
+            Arn: !GetAtt AlertDispatcherDLQ.Arn
+
+  DispatcherBusPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DispatcherFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt DispatcherBusRule.Arn
+
   # ---------------------------------------------------------------------------
   # 4. Decision Engine Lambda (DynamoDB Stream + EventBridge Scheduler at())
   # ---------------------------------------------------------------------------
@@ -151,7 +205,6 @@ Resources:
                   - dynamodb:PutItem
                   - dynamodb:UpdateItem
                   - dynamodb:Query
-                  - dynamodb:Scan
                 Resource:
                   - !GetAtt FogModeTable.Arn
                   - !Sub "${FogModeTable.Arn}/index/*"
@@ -162,6 +215,9 @@ Resources:
                   - dynamodb:DescribeStream
                   - dynamodb:ListStreams
                 Resource: !GetAtt FogModeTable.StreamArn
+              - Effect: Allow
+                Action: events:PutEvents
+                Resource: !GetAtt FogModeEventBus.Arn
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource: !GetAtt DispatcherFunction.Arn
@@ -182,6 +238,7 @@ Resources:
         Variables:
           FOG_TABLE_NAME: !Ref FogModeTable
           DISPATCHER_FN_ARN: !GetAtt DispatcherFunction.Arn
+          EVENT_BUS_NAME: !Ref FogModeEventBus
 
   DecisionStreamMapping:
     Type: AWS::Lambda::EventSourceMapping
@@ -247,11 +304,16 @@ Resources:
                 Action:
                   - dynamodb:GetItem
                   - dynamodb:PutItem
-                  - dynamodb:Scan
-                Resource: !GetAtt FogModeTable.Arn
-              - Effect: Allow
-                Action: s3:GetObject
-                Resource: !Sub "arn:aws:s3:::${CatalogBucket}/${CatalogKey}"
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt FogModeTable.Arn
+                  - !Sub "${FogModeTable.Arn}/index/*"
+              - !If
+                - HasCatalogBucket
+                - Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub "arn:aws:s3:::${CatalogBucket}/${CatalogKey}"
+                - !Ref AWS::NoValue
 
   PollerFunction:
     Type: AWS::Lambda::Function
@@ -323,7 +385,6 @@ Resources:
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
                   - dynamodb:Query
-                  - dynamodb:Scan
                 Resource:
                   - !GetAtt FogModeTable.Arn
                   - !Sub "${FogModeTable.Arn}/index/*"
@@ -336,7 +397,9 @@ Resources:
                 Action:
                   - scheduler:CreateSchedule
                   - scheduler:DeleteSchedule
-                  - scheduler:ListSchedules
+                Resource: !Sub "arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/fog-*"
+              - Effect: Allow
+                Action: scheduler:ListSchedules
                 Resource: "*"
               - Effect: Allow
                 Action: iam:PassRole
@@ -344,11 +407,15 @@ Resources:
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource: !GetAtt DispatcherFunction.Arn
+              - !If
+                - HasCatalogBucket
+                - Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub "arn:aws:s3:::${CatalogBucket}/${CatalogKey}"
+                - !Ref AWS::NoValue
               - Effect: Allow
                 Action: s3:GetObject
-                Resource:
-                  - !Sub "arn:aws:s3:::${CatalogBucket}/${CatalogKey}"
-                  - !Sub "${FrontendBucket.Arn}/*"
+                Resource: !Sub "${FrontendBucket.Arn}/*"
 
   ApiFunction:
     Type: AWS::Lambda::Function
@@ -368,11 +435,13 @@ Resources:
           ALERTS_TOPIC_ARN: !Ref AlertsTopic
           DECISION_FN_ARN: !GetAtt DecisionFunction.Arn
           DISPATCHER_FN_ARN: !GetAtt DispatcherFunction.Arn
+          EVENT_BUS_NAME: !Ref FogModeEventBus
           SCHEDULER_ROLE_ARN: !GetAtt SchedulerExecutionRole.Arn
           SCHEDULER_GROUP: default
           CATALOG_BUCKET: !Ref CatalogBucket
           CATALOG_KEY: !Ref CatalogKey
           WEB_BUCKET: !Ref FrontendBucket
+          ADMIN_API_KEY: !Ref AdminApiKey
 
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
@@ -381,8 +450,8 @@ Resources:
       ProtocolType: HTTP
       CorsConfiguration:
         AllowOrigins: ["*"]
-        AllowMethods: ["GET", "POST", "DELETE", "OPTIONS"]
-        AllowHeaders: ["Content-Type", "Authorization"]
+        AllowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
+        AllowHeaders: ["Content-Type", "Authorization", "X-Fog-Session", "X-Admin-Key"]
 
   HttpApiIntegration:
     Type: AWS::ApiGatewayV2::Integration
@@ -412,6 +481,9 @@ Resources:
       ApiId: !Ref HttpApi
       StageName: "$default"
       AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 30
+        ThrottlingRateLimit: 15
 
   HttpApiPermission:
     Type: AWS::Lambda::Permission
@@ -471,3 +543,6 @@ Outputs:
   AlertsTopicArn:
     Description: SNS Topic ARN
     Value: !Ref AlertsTopic
+  EventBusName:
+    Description: Custom EventBridge Bus Name
+    Value: !Ref FogModeEventBus

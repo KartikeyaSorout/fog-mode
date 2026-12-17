@@ -24,6 +24,30 @@ import CustomTripModal from './components/CustomTripModal';
 import AwsTelemetryDrawer from './components/AwsTelemetryDrawer';
 import CompareFaresModal from './components/CompareFaresModal';
 
+function inferDestCode(cityOrCode) {
+  const raw = (cityOrCode || '').trim();
+  const up = raw.toUpperCase();
+  const map = {
+    JAIPUR: 'JP',
+    CHANDIGARH: 'CDG',
+    DEHRADUN: 'DDN',
+    LUCKNOW: 'LKO',
+    KANPUR: 'CNB',
+    VARANASI: 'BSB',
+    PATNA: 'PNBE',
+    AGRA: 'AGC',
+    BHOPAL: 'BPL',
+    DELHI: 'NDLS',
+    AMRITSAR: 'ASR',
+    MUMBAI: 'MMCT',
+    AHMEDABAD: 'ADI',
+    PUNE: 'PUNE',
+    BENGALURU: 'SBC',
+    HYDERABAD: 'SC',
+  };
+  return map[up] || (up.length <= 5 ? up : raw);
+}
+
 function fmtTime(iso) {
   if (!iso) return '--:--';
   return new Date(iso).toLocaleTimeString('en-IN', {
@@ -807,7 +831,9 @@ export default function App() {
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     {ev.viable_backups.map((b) => {
                       const isDirect = b.recommended_safety === 'DIRECT_ORIGIN';
-                      const isSafe = b.recommended_safety === 'SAFE_POST_P90';
+                      const isSafe =
+                        b.recommended_safety === 'SAFE_POST_P90' ||
+                        b.recommended_safety === 'CATCHABLE_FOG_DELAYED';
                       const isPicked = pickedBackup === b.service_id;
                       return (
                         <div
@@ -932,7 +958,7 @@ export default function App() {
         onClose={() => setCompareOpen(false)}
         initialBackup={compareBackup}
         defaultFrom={selectedTrip?.train?.interchange_station || 'NDLS'}
-        defaultTo={selectedTrip?.leg2?.destination_city === 'Jaipur' ? 'JP' : 'CDG'}
+        defaultTo={inferDestCode(selectedTrip?.leg2?.destination_city) || 'CDG'}
       />
     </div>
   );

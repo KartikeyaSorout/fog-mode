@@ -1,32 +1,38 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 from typing import Any
 
-import boto3
-
+from fog_core.aws_clients import get_boto_client
 from fog_core.store import FogStore
 
 store = FogStore()
-sns = boto3.client("sns")
+sns = get_boto_client("sns")
 TOPIC_ARN = os.environ.get("ALERTS_TOPIC_ARN", "")
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
 
 
 def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     """
     Publishes concise, actionable Fog Mode alerts via Amazon SNS:
-    - Always publishes to SNS Topic (reaches confirmed Email / Push subscribers at near-zero cost).
-    - Sends direct 2G-resilient SNS Transactional SMS ONLY for critical actions AND under the strict credit cap.
+    - Accepts BOTH EventBridge Custom Bus envelopes (event.detail) and direct invokes.
+    - Attaches session_id MessageAttribute so SNS FilterPolicy isolates alerts per subscriber.
+    - Validates E.164 phone numbers and enforces SMS budget cap before Transactional SMS publish.
     """
-    trip = event.get("trip", {})
-    ev = event.get("evaluation", {})
+    payload = event.get("detail") if isinstance(event.get("detail"), dict) else event
+    trip = payload.get("trip", {})
+    ev = payload.get("evaluation", {})
     action = ev.get("action", "WATCH_CLOSELY")
     trip_id = trip.get("trip_id", "unknown")
+    session_id = (trip.get("session_id") or "demo-public").strip()
 
     subject = f"[Fog Mode: {action}] {trip.get('title', 'Trip Update')}"[:99]
     lines = [
         f"FOG MODE DECISION: {action} ({ev.get('physical_state')})",
         f"Headline: {ev.get('headline')}",
+        f"Alert Rationale: {ev.get('alert_rationale', '')}",
         "",
         f"Miss Probability: {int(float(ev.get('miss_probability', 0)) * 100)}%",
         f"Leg 1 Delay: Reported +{ev.get('reported_delay_min')}m | Wall-Clock Implied +{ev.get('implied_min_delay_min')}m (Feed {ev.get('staleness_min')}m old)",
@@ -42,7 +48,7 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     message_text = "\n".join(lines)
 
     topic_msg_id = None
-    if TOPIC_ARN:
+    if TOPIC_ARN and sns:
         pub = sns.publish(
             TopicArn=TOPIC_ARN,
             Subject=subject,
@@ -50,6 +56,7 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             MessageAttributes={
                 "action": {"DataType": "String", "StringValue": action},
                 "trip_id": {"DataType": "String", "StringValue": trip_id},
+                "session_id": {"DataType": "String", "StringValue": session_id},
             },
         )
         topic_msg_id = pub.get("MessageId")
@@ -58,8 +65,10 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     sms_status = "skipped_non_critical"
     phone = (trip.get("phone_e164") or "").strip()
     is_critical = action in ("ACT_BEFORE_CUTOFF", "ACT_SCARCITY", "RECOVER_NOW", "PREBOARD_TDR_RESCUE")
-    if phone and (is_critical or event.get("force")):
-        if store.increment_sms_count_if_under_cap(cap=10):
+    if phone and not _E164_RE.match(phone):
+        sms_status = "invalid_e164_skipped"
+    elif phone and (is_critical or payload.get("force")):
+        if sns and store.increment_sms_count_if_under_cap(cap=20):
             sms_resp = sns.publish(
                 PhoneNumber=phone,
                 Message=ev.get("sms_payload", subject)[:318],
@@ -76,12 +85,14 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         "SNS_ALERT_DISPATCHED",
         {
             "trip_id": trip_id,
+            "session_id": session_id,
             "action": action,
             "sns_topic_message_id": topic_msg_id,
             "sms_status": sms_status,
             "sms_message_id": sms_msg_id,
         },
     )
+    print(json.dumps({"metric": "fogmode_sns_dispatch", "trip_id": trip_id, "action": action, "sms_status": sms_status}))
     return {
         "trip_id": trip_id,
         "action": action,

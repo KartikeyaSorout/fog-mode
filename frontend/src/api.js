@@ -1,7 +1,24 @@
-const DEFAULT_API_BASE = import.meta.env.VITE_API_URL || '';
+const LOCAL_FALLBACK_API =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://127.0.0.1:8787'
+    : typeof window !== 'undefined' && window.location.origin.includes('execute-api')
+      ? window.location.origin
+      : '';
+
+const DEFAULT_API_BASE = import.meta.env.VITE_API_URL || LOCAL_FALLBACK_API;
 
 export function getApiBase() {
   return (localStorage.getItem('fog_mode_api_url') || DEFAULT_API_BASE).replace(/\/+$/, '');
+}
+
+export function getSessionId() {
+  let sid = localStorage.getItem('fog_mode_session_id');
+  if (!sid) {
+    sid = `fog-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem('fog_mode_session_id', sid);
+  }
+  return sid;
 }
 
 async function req(path, options = {}) {
@@ -10,8 +27,12 @@ async function req(path, options = {}) {
     throw new Error('API URL not configured yet.');
   }
   const res = await fetch(`${base}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Fog-Session': getSessionId(),
+      ...(options.headers || {}),
+    },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -26,8 +47,10 @@ export const api = {
   searchStations: (q = '') => req(`/catalog/stations?q=${encodeURIComponent(q)}`),
   searchTrains: (q = '') => req(`/catalog/trains?q=${encodeURIComponent(q)}`),
   getTrainStops: (trainNo) => req(`/catalog/trains/${encodeURIComponent(trainNo)}`),
-  getConnections: (fromStn, toStn = '') =>
-    req(`/catalog/connections?from_station=${encodeURIComponent(fromStn)}&to_station=${encodeURIComponent(toStn)}`),
+  getConnections: (fromStn, toStn = '', afterHhmm = '') =>
+    req(
+      `/catalog/connections?from_station=${encodeURIComponent(fromStn)}&to_station=${encodeURIComponent(toStn)}&after_hhmm=${encodeURIComponent(afterHhmm)}`
+    ),
   compareFares: ({ from_station, to_station, to_city = '', mode = 'train', travel_class = '3A', date = '' }) =>
     req(
       `/compare/fares?from_station=${encodeURIComponent(from_station)}&to_station=${encodeURIComponent(to_station)}&to_city=${encodeURIComponent(to_city)}&mode=${encodeURIComponent(mode)}&travel_class=${encodeURIComponent(travel_class)}&date=${encodeURIComponent(date)}`

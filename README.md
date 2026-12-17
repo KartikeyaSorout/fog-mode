@@ -1,37 +1,39 @@
 # Fog Mode — Winter Rail & Bus Connection Rescue
 
-Serverless, event-driven connection rescue app for winter rail and overnight bus travelers across India, built on **Amazon EventBridge**, **AWS Lambda (Python 3.13 ARM64)**, **Amazon DynamoDB (Streams + GSI1 + TTL)**, **Amazon SNS**, **API Gateway HTTP API**, and **React + Vite + Tailwind CSS** (S3 static hosting).
+Serverless, event-driven connection rescue platform for winter rail and overnight bus travelers across India, built on **Amazon EventBridge (Custom Bus + Scheduled Poller + one-shot `at()` Scheduler)**, **AWS Lambda (Python 3.13 ARM64)**, **Amazon DynamoDB (Streams + GSI1/GSI2 + TTL)**, **Amazon SNS (Session-filtered Email + Guarded 2G Transactional SMS)**, **SQS Dead-Letter Queue**, **API Gateway HTTP API (HTTPS SPA + Throttled API)**, and **React + Vite + Tailwind CSS**.
 
 ## Key Capabilities
 
-1. **Wall-Clock Dead-Reckoning + Corridor Probe Radar** ([`engine.py`](backend/src/fog_core/engine.py))
-   - Computes minimum implied delay from wall-clock time (`max(reported_delay, now - next_station_sched)`) when train feeds freeze in rural fog belts.
-   - Layers upstream probe-train delays (`CORRIDOR#<segment>`) into an asymmetric `[P10, P50, P90]` arrival window.
-2. **Full Indian Railways Catalog (`8,990` Stations • `5,208` Trains • `417,080` Stops)** ([`catalog.py`](backend/src/fog_core/catalog.py), [`build_rail_catalog.py`](scripts/build_rail_catalog.py))
-   - Search any Indian train by number or name, inspect its ordered stops, find real connecting trains, and calculate dynamic day/night cab & Metro transfer windows across stations and major ISBTs/bus hubs.
-3. **Pluggable Real-Time Sync** ([`live_sync.py`](backend/src/fog_core/live_sync.py))
-   - Runs in schedule-anchored clock mode out of the box and supports connecting an external live NTES/RapidAPI/RailRadar feed via `GET/POST /live-sync/config`.
-4. **Cutoff-Aware Expected-Regret Decision Engine**
-   - Separates physical feasibility (`SAFE`, `TIGHT`, `AT_RISK_UNCERTAIN`, `BROKEN`) from financial action (`WAIT`, `WATCH_CLOSELY`, `ACT_BEFORE_CUTOFF`, `ACT_SCARCITY`, `RECOVER_NOW`, `PREBOARD_TDR_RESCUE`).
-   - Accounts for two-sided Leg 2 fog delays, IRCTC Linked PNR protection, `>3h` pre-boarding TDR, sunk-cost holds, hysteresis, and aggregate post-P90 backup seat burn rates.
-5. **Offline-Resilient Alerts & Serverless AWS Architecture** ([`template.yaml`](infrastructure/template.yaml))
-   - Canonical `TRAIN#` deduplication (`GSI1` fan-out via filtered DynamoDB Streams), one-shot `EventBridge Scheduler` `at()` cutoff reminders, and `<320`-char 2G-resilient SMS + Email alerts via Amazon SNS.
+1. **Patchy-Feed Dead-Reckoning + Corridor Probe Radar** ([`engine.py`](backend/src/fog_core/engine.py), [`decision.py`](backend/src/handlers/decision.py))
+   - Computes minimum implied delay from wall-clock station overdue + mid-section fog creep when live rail feeds freeze.
+   - Closed-loop probe radar shares anonymized delay spikes across trains on the same `CORRIDOR#<segment>` via DynamoDB Streams and EventBridge (`FogModeEventBus`).
+2. **Universal Indian Railways Catalog + Aliases + Modern Trains** ([`catalog.py`](backend/src/fog_core/catalog.py), [`starter_catalog.py`](backend/src/fog_core/starter_catalog.py))
+   - Supports `8,990` stations, `5,208` DataMeet trains (`126,765` real commercial halts filtered cleanly from passing waypoints), modern IRCTC station code aliases (`PRYJ↔ALD`, `DDU↔MGS`, `MMCT↔BCT`, `RKMP↔HBJ`, `CSMT↔CSTM`, `AYC↔FD`, `VGLJ↔JHS`), Vande Bharat / Amrit Bharat overlay, cyclic time-aware connections, and arbitrary train coordinate fallback.
+3. **Causal Expected-Regret & Variable Platform Transfer Engine** ([`engine.py`](backend/src/fog_core/engine.py))
+   - Infers platform/FOB complexity across Indian stations, models unknown-platform right-skew, Day Metro vs. Night Fog Cab regimes, and per-hub backup transfer feasibility.
+   - Explicitly weighs `EV(Wait)` vs `EV(Act Now)` with Indian Railways T-4h charting cliffs, Linked-PNR TDR protection, sunk-cost holds, hysteresis, and dynamic next-check scheduling.
+4. **Multi-Provider Live Sync & Session-Isolated Serverless Alerts** ([`live_sync.py`](backend/src/fog_core/live_sync.py), [`template.yaml`](infrastructure/template.yaml))
+   - Normalizes RapidAPI IRCTC / RailRadar / ConfirmTkt / custom JSON payloads with SSRF validation.
+   - Isolates trips and SNS email subscriptions per browser session (`GSI2` + SNS `FilterPolicy`), protects SMS budgets, and serves the React SPA over HTTPS directly on API Gateway.
 
 ## Local Setup & Tests
 
 ```powershell
-# Run backend unit tests
+# 1. Run backend unit & handler tests (zero external deps required)
 python -m unittest discover -s "backend\tests" -v
 
-# Build Indian Railways SQLite catalog from DataMeet JSONs (optional)
-# Download stations.json, trains.json, schedules.json into data/rail_raw/
-python scripts/build_rail_catalog.py
+# 2. Run local API (real Lambda handlers + in-memory AWS simulation on port 8787)
+python scripts/local_api.py
 
-# Run frontend locally
+# 3. Run frontend locally (auto-connects to http://127.0.0.1:8787 on localhost)
 cd frontend
-cp .env.example .env.local
 npm install
 npm run dev
+```
+
+*(Optional)* Build the full 8,990-station / 5,208-train SQLite catalog from DataMeet JSONs in `data/rail_raw/`:
+```powershell
+python scripts/build_rail_catalog.py
 ```
 
 ## Deploy to AWS (`ap-south-1`)

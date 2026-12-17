@@ -118,18 +118,21 @@ class FogModeEngineTests(unittest.TestCase):
         self.assertEqual(t.polled_heartbeat_iso, self.now.isoformat())
 
     def test_real_rail_catalog_search_stops_and_connections(self) -> None:
-        db_file = r"C:\Users\Kartikeya\.gemini\antigravity\brain\fefc1b87-f63a-4eb9-9af1-20282a65b5f5\scratch\rail_compiled\rail_catalog.db"
-        if not os.path.exists(db_file):
-            self.skipTest("Local rail_catalog.db not built")
-        os.environ["LOCAL_RAIL_DB"] = db_file
         from fog_core.catalog import (
             build_train_telemetry_from_catalog,
             compute_dynamic_interstation_minutes,
             find_connecting_trains,
+            get_catalog_stats,
             get_train_with_stops,
+            infer_station_profile,
+            resolve_next_departure_dt,
             search_stations,
             search_trains,
         )
+
+        stats = get_catalog_stats()
+        self.assertGreaterEqual(stats["stations"], 30)
+        self.assertGreaterEqual(stats["trains"], 20)
 
         st = search_stations("Varanasi", limit=10)
         self.assertTrue(any(s["code"] == "BSB" for s in st))
@@ -143,18 +146,87 @@ class FogModeEngineTests(unittest.TestCase):
         self.assertIn("HWH", codes)
         self.assertIn("NDLS", codes)
 
+        # In full DataMeet catalog 12301 may include intermediate non-commercial/technical stops before NDLS
         tel = build_train_telemetry_from_catalog("12301", "CNB", "NDLS", self.now, reported_delay_min=40, staleness_min=35)
         self.assertIsNotNone(tel)
         self.assertEqual(tel["interchange_station"], "NDLS")
+        self.assertLessEqual(tel["next_station_sched_iso"], tel["scheduled_arrival_iso"])
         self.assertEqual(tel["priority_tier"], "PREMIUM")
         self.assertGreater(tel["remaining_distance_km"], 0)
 
         conns = find_connecting_trains("NDLS", "JP", limit=10)
         self.assertGreater(len(conns), 0)
+        resolved = resolve_next_departure_dt(self.now, conns[0]["dep_time"])
+        self.assertGreaterEqual(resolved, self.now)
+
+        prof = infer_station_profile("HWH")
+        self.assertGreaterEqual(prof["platforms"], 8)
 
         tmin, tmax, regime = compute_dynamic_interstation_minutes("NDLS", "NZM", self.now)
         self.assertGreater(tmax, tmin)
         self.assertIn("nizamuddin", regime.lower())
+
+    def test_hysteresis_recovery_streak_and_alert_suppression(self) -> None:
+        t, l2, probes, backups = _from_dict_scenario(self.scenarios["dont_panic_recover"])
+        # Watch closely should suppress interrupting SNS alerts
+        ev_watch = evaluate_trip("t-h1", t, l2, probes, backups, "solo_light", now=self.now)
+        if ev_watch.action == "WATCH_CLOSELY":
+            self.assertEqual(ev_watch.alert_channel, "IN_APP")
+            self.assertFalse(ev_watch.alert_worthy)
+
+        # Make connection safely catchable (borderline margin_worst < 15) and verify raw_physical_state == SAFE
+        t.reported_delay_min = 0
+        l2.live_delay_min = 12
+        probes = []
+        ev_streak1 = evaluate_trip(
+            "t-h2", t, l2, probes, backups, "solo_light",
+            now=self.now, previous_state="TIGHT", recovery_streak=0,
+        )
+        self.assertEqual(ev_streak1.raw_physical_state, "SAFE")
+        ev_streak2 = evaluate_trip(
+            "t-h2", t, l2, probes, backups, "solo_light",
+            now=self.now, previous_state="TIGHT", recovery_streak=2,
+        )
+        self.assertEqual(ev_streak2.physical_state, "SAFE")
+
+    def test_non_stop_mid_section_fog_creep_and_future_probe_guard(self) -> None:
+        t, l2, _, backups = _from_dict_scenario(self.scenarios["dont_panic_recover"])
+        t.next_station_sched_iso = (self.now + timedelta(minutes=70)).isoformat()
+        t.reported_delay_min = 20
+        t.last_api_update_iso = (self.now - timedelta(minutes=50)).isoformat()
+        valid_probes = [
+            CorridorProbe(segment=t.corridor_segment, probe_train_no="12309", observed_added_delay_min=60, recorded_at_iso=(self.now - timedelta(minutes=10)).isoformat())
+        ]
+        future_probes = [
+            CorridorProbe(segment=t.corridor_segment, probe_train_no="12309", observed_added_delay_min=120, recorded_at_iso=(self.now + timedelta(minutes=30)).isoformat())
+        ]
+        ev_creep = evaluate_trip("t-ms", t, l2, valid_probes, backups, "solo_light", now=self.now)
+        self.assertGreater(ev_creep.implied_min_delay_min, 20)
+        ev_future = evaluate_trip("t-fut", t, l2, future_probes, backups, "solo_light", now=self.now)
+        self.assertEqual(ev_future.probe_drag_min, 0)
+
+    def test_catchable_fog_delayed_backup_and_platform_reassignment(self) -> None:
+        t, l2, probes, backups = _from_dict_scenario(self.scenarios["silent_fog_trap"])
+        t.assigned_platform = None
+        l2.departure_station = t.interchange_station
+        # Put a backup just before safe cutoff, but delayed +65m in fog -> still catchable!
+        delayed_backup = BackupOption(
+            service_id="12015-DELAYED",
+            mode="train",
+            service_name="Ajmer Shatabdi (Delayed in Fog)",
+            origin_hub="NDLS",
+            dest_city="Chandigarh",
+            departure_iso=(self.now + timedelta(minutes=275)).isoformat(),
+            fare_inr=780,
+            seats_left=9,
+            burn_rate_per_hr=1.5,
+            availability_tag="CURR_AVBL",
+            transfer_from_interchange="Same Station NDLS",
+            live_delay_min=65,
+        )
+        ev = evaluate_trip("t-pf", t, l2, probes, [delayed_backup] + backups, "standard_luggage", now=self.now)
+        self.assertTrue(ev.platform_reassignment_risk)
+        self.assertTrue(any(b["recommended_safety"] == "CATCHABLE_FOG_DELAYED" for b in ev.viable_backups))
 
     def test_ota_fare_comparison_and_redirect_links(self) -> None:
         from fog_core.fare_compare import build_ota_comparison
@@ -171,6 +243,71 @@ class FogModeEngineTests(unittest.TestCase):
         for expected in ("redBus", "AbhiBus", "EaseMyTrip Bus", "MakeMyTrip Bus", "Goibibo Bus", "Paytm Travel"):
             self.assertIn(expected, bus_providers)
             self.assertTrue(bus_providers[expected]["redirect_url"].startswith("https://"))
+
+    def test_12215_commercial_halts_station_aliases_and_vande_bharat(self) -> None:
+        from fog_core.catalog import (
+            build_train_telemetry_from_catalog,
+            find_connecting_trains,
+            get_train_with_stops,
+            search_stations,
+            search_trains,
+        )
+
+        # 12215 must resolve clean commercial halts (not 240 passing waypoints like KHAR/STC)
+        info_12215 = get_train_with_stops("12215")
+        self.assertIsNotNone(info_12215)
+        self.assertLessEqual(len(info_12215["stops"]), 25)
+        tel_12215 = build_train_telemetry_from_catalog("12215", "DEC", "BDTS", self.now)
+        self.assertIsNotNone(tel_12215)
+        self.assertEqual(tel_12215["boarding_station"], "DEC")
+        self.assertEqual(tel_12215["interchange_station"], "BDTS")
+        self.assertNotIn(tel_12215["next_station_code"], ("KHAR", "STC", "VLP", "ADH"))
+
+        # Modern renamed codes (PRYJ <-> ALD, CSMT <-> CSTM) must resolve in search & connections
+        st_pryj = search_stations("Prayagraj", limit=10)
+        self.assertTrue(any(s["code"] in ("PRYJ", "ALD") for s in st_pryj))
+        conns_pryj = find_connecting_trains("PRYJ", "NDLS", limit=10, after_hhmm="18:00:00")
+        self.assertGreater(len(conns_pryj), 0)
+
+        # Post-2020 Vande Bharat overlay must be searchable and buildable
+        vb = search_trains("22436", limit=5)
+        self.assertTrue(any(t["number"] == "22436" for t in vb))
+        tel_vb = build_train_telemetry_from_catalog("22436", "NDLS", "BSB", self.now)
+        self.assertIsNotNone(tel_vb)
+        self.assertEqual(tel_vb["priority_tier"], "PREMIUM")
+
+    def test_per_hub_backup_feasibility_and_irctc_auto_charting_cliff(self) -> None:
+        t, l2, probes, _ = _from_dict_scenario(self.scenarios["dont_panic_recover"])
+        # Sibling hub backup at ANVT departs too soon to survive cross-city night cab transfer (~45m)
+        tight_sibling_backup = BackupOption(
+            service_id="15557-ANVT",
+            mode="train",
+            service_name="Amrit Bharat from ANVT",
+            origin_hub="ANVT",
+            dest_city="Jaipur",
+            departure_iso=(self.now + timedelta(minutes=215)).isoformat(),
+            fare_inr=720,
+            seats_left=8,
+            burn_rate_per_hr=2.0,
+            availability_tag="SIBLING_HUB",
+            transfer_from_interchange="City Hub Transfer -> ANVT",
+        )
+        t.reported_delay_min = 90
+        t.next_station_sched_iso = (self.now - timedelta(minutes=90)).isoformat()
+        ev = evaluate_trip("t-hub", t, l2, probes, [tight_sibling_backup], "standard_luggage", now=self.now)
+        self.assertFalse(
+            any(b["service_id"] == "15557-ANVT" and b["recommended_safety"] == "SAFE_POST_P90" for b in ev.viable_backups)
+        )
+
+        # Auto IRCTC T-4h charting cliff when refund_tiers omitted on CNF train
+        l2.pnr_linked = False
+        l2.refund_tiers = []
+        l2.scheduled_dep_iso = (self.now + timedelta(hours=4, minutes=20)).isoformat()
+        ev_chart = evaluate_trip("t-chart", t, l2, probes, [], "standard_luggage", now=self.now)
+        self.assertFalse(ev_chart.is_sunk_cost)
+        self.assertIn("Charting", ev_chart.next_cutoff_label or "")
+        self.assertIsNotNone(ev_chart.minutes_to_cutoff)
+        self.assertLessEqual(ev_chart.minutes_to_cutoff, 25)
 
 
 if __name__ == "__main__":
