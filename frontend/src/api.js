@@ -44,6 +44,11 @@ async function req(path, options = {}) {
 export const api = {
   health: () => req('/health'),
   scenarios: () => req('/scenarios'),
+  sendOtp: (phone, lang = 'en') =>
+    req('/auth/send-otp', {
+      method: 'POST',
+      body: JSON.stringify({ phone, lang }),
+    }),
   searchStations: (q = '') => req(`/catalog/stations?q=${encodeURIComponent(q)}`),
   searchTrains: (q = '') => req(`/catalog/trains?q=${encodeURIComponent(q)}`),
   getTrainStops: (trainNo) => req(`/catalog/trains/${encodeURIComponent(trainNo)}`),

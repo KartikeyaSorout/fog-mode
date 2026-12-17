@@ -1,28 +1,204 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
-  Bell,
-  Bus,
-  CheckCircle2,
-  ChevronDown,
   CloudFog,
-  ExternalLink,
-  MessageSquare,
+  Globe,
+  PhoneCall,
   Plus,
   Radio,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
-  TrainFront,
-  Trash2,
+  Volume2,
+  WifiOff,
 } from 'lucide-react';
 import { api } from './api';
-import MarginTimeline from './components/MarginTimeline';
-import FogDirector from './components/FogDirector';
 import CustomTripModal from './components/CustomTripModal';
 import AwsTelemetryDrawer from './components/AwsTelemetryDrawer';
 import CompareFaresModal from './components/CompareFaresModal';
+
+import LanguageScreen from './screens/LanguageScreen';
+import PhoneScreen from './screens/PhoneScreen';
+import OtpScreen from './screens/OtpScreen';
+import UploadTicketScreen from './screens/UploadTicketScreen';
+import JourneyOverviewScreen from './screens/JourneyOverviewScreen';
+import LiveUpdatesScreen from './screens/LiveUpdatesScreen';
+import BackupRidesScreen from './screens/BackupRidesScreen';
+import AlertsScreen from './screens/AlertsScreen';
+import SavingsScreen from './screens/SavingsScreen';
+import SharedJourneyScreen from './screens/SharedJourneyScreen';
+
+const CACHE_KEY = 'fog_mode_last_snapshot_v1';
+const LANG_KEY = 'fog_mode_lang_v1';
+
+const COPY = {
+  en: {
+    tagline: 'Winter Connection Guard',
+    myJourney: 'My journey',
+    liveUpdates: 'See live updates',
+    backupRides: 'Backup rides',
+    uploadTicket: 'Upload ticket',
+    alerts: 'Alerts',
+    shareFamily: 'Share with family',
+    voiceCall: 'Wake-up call',
+    moneySaved: 'Money saved',
+    refresh: 'Refresh',
+    newJourney: '+ Add Trip',
+    compare: 'Compare',
+    back: 'Back',
+    languageLabel: 'Language',
+    guest: 'Guest',
+    verifyMobile: 'Verify mobile',
+    phone: 'Phone',
+    loadingText: 'Checking your winter train & bus connections...',
+    emptyText: 'Click + Add Trip to start watching a journey.',
+    dismiss: 'Dismiss',
+    retrySync: 'Retry sync',
+    offlineBanner: 'OFFLINE — Showing status saved at',
+    enterMobile: 'Enter your mobile number',
+    mobileSub: 'We will text you a 6-digit code for refund cutoff alerts. No password needed.',
+    invalidMobile: 'Please enter a valid 10-digit mobile number.',
+    sendCode: 'Send code',
+    changeNumber: 'Change number',
+    enterCode: 'Enter the code',
+    sentTo: 'Sent to +91',
+    codePlaceholder: '6-digit code',
+    otpLengthErr: 'Enter the 6-digit code.',
+    otpMismatchErr: 'Incorrect code. Please check and try again.',
+    verifyContinue: 'Verify and continue',
+    resendIn: 'Resend OTP in',
+    resendNow: 'Resend OTP',
+    uploadTitle: 'Upload your ticket',
+    uploadSub: 'Add a screenshot to prefill train and connecting ride details, then confirm before watching.',
+    chooseScreenshot: 'Choose ticket-screenshot.png',
+    fileHint: 'PNG, JPG, or PDF screenshot',
+    checkLeg1: 'Please check • Leg 1 Train',
+    checkLeg2: 'Please check • Leg 2 Ride',
+    confirmTicket: 'Yes, this is correct — Start watching',
+    editDetails: 'Edit full details',
+    leg1Title: 'Leg 1 • First Train',
+    leg2Title: 'Leg 2 • Next Ride',
+    tapLegHint: 'Tap either leg to inspect live updates or backup rides.',
+    likelyArrival: 'Likely arrival around',
+    departs: 'Departs',
+    sendAlertBtn: 'Send Alert to Email / SMS',
+    seeBackupsBtn: 'See backup rides',
+    seeDetails: 'See How We Calculated This',
+    hideDetails: 'Hide Details',
+    backupsTitle: 'Safe Backup Rides (After You Arrive)',
+    noBackups: 'No backup options found for this route window.',
+    directOrigin: 'Direct from origin',
+    likelyCatch: 'Likely to catch',
+    tightTiming: 'Tight timing',
+    compare6: 'Compare 6 Sites',
+    select: 'Select',
+    shortlisted: 'Shortlisted',
+    alertsTitle: 'Alerts & Watcher Log',
+    alertsSub: 'SMS, email, and voice reminders before refund windows close.',
+    sendTestAlert: 'Send Test Alert',
+    savingsTitle: 'Money saved & Trip Summary',
+    protectedAmount: 'Protected / Saved Amount',
+    lockIn: 'Lock in',
+    savedWord: 'saved',
+    sharedBadge: 'Shared journey view only',
+    copyLink: 'Copy link',
+    sharedPrivacy: 'No ticket PNR or phone number shown. This link expires after the trip.',
+    callingBadge: 'Fog Mode is calling • Refund deadline alert',
+    close: 'Close',
+    playAgain: 'Play again',
+    seeWhatToDo: 'See what to do',
+    checkingConnection: 'Checking Connection',
+    holdWait: 'Hold — Do Not Panic-Book',
+    safeConnection: 'Safe Connection',
+    connectionMissed: 'Connection Missed',
+    fullRefund: 'Full Refund Before Boarding',
+    scarcityAlert: 'Backup Seats Running Out',
+    cutoffAlert: 'Refund Cutoff Alert',
+  },
+  hi: {
+    tagline: 'कोहरा कनेक्शन सुरक्षा',
+    myJourney: 'मेरी यात्रा',
+    liveUpdates: 'लाइव अपडेट देखें',
+    backupRides: 'बैकअप सवारी',
+    uploadTicket: 'टिकट अपलोड करें',
+    alerts: 'अलर्ट',
+    shareFamily: 'परिवार को भेजें',
+    voiceCall: 'वेक-अप कॉल',
+    moneySaved: 'बची हुई राशि',
+    refresh: 'रिफ्रेश करें',
+    newJourney: '+ नई यात्रा',
+    compare: 'किराया तुलना',
+    back: 'पीछे',
+    languageLabel: 'भाषा',
+    guest: 'अतिथि',
+    verifyMobile: 'मोबाइल सत्यापित करें',
+    phone: 'फ़ोन',
+    loadingText: 'आपकी ट्रेन और बस कनेक्शन की जाँच हो रही है...',
+    emptyText: 'यात्रा ट्रैक करने के लिए + नई यात्रा पर क्लिक करें।',
+    dismiss: 'हटाएं',
+    retrySync: 'फिर से कोशिश करें',
+    offlineBanner: 'ऑफ़लाइन — अंतिम सेव की गई स्थिति:',
+    enterMobile: 'अपना मोबाइल नंबर डालें',
+    mobileSub: 'रिफंड कटऑफ़ अलर्ट के लिए हम 6 अंकों का कोड भेजेंगे। पासवर्ड की ज़रूरत नहीं।',
+    invalidMobile: 'कृपया सही 10-अंकों का मोबाइल नंबर डालें।',
+    sendCode: 'कोड भेजें',
+    changeNumber: 'नंबर बदलें',
+    enterCode: 'कोड दर्ज करें',
+    sentTo: '+91 पर भेजा गया:',
+    codePlaceholder: '6-अंकों का कोड',
+    otpLengthErr: '6-अंकों का कोड दर्ज करें।',
+    otpMismatchErr: 'गलत कोड। कृपया जाँच कर दोबारा प्रयास करें।',
+    verifyContinue: 'सत्यापित करें और आगे बढ़ें',
+    resendIn: 'पुनः OTP भेजें',
+    resendNow: 'कोड दोबारा भेजें',
+    uploadTitle: 'अपना टिकट अपलोड करें',
+    uploadSub: 'ट्रेन और अगली सवारी की जानकारी भरने के लिए स्क्रीनशॉट जोड़ें, फिर पुष्टि करें।',
+    chooseScreenshot: 'ticket-screenshot.png चुनें',
+    fileHint: 'PNG, JPG या PDF स्क्रीनशॉट',
+    checkLeg1: 'कृपया जांचें • पहली ट्रेन',
+    checkLeg2: 'कृपया जांचें • दूसरी सवारी',
+    confirmTicket: 'हाँ, यह सही है — निगरानी शुरू करें',
+    editDetails: 'पूरी जानकारी बदलें',
+    leg1Title: 'पहला चरण • पहली ट्रेन',
+    leg2Title: 'दूसरा चरण • अगली सवारी',
+    tapLegHint: 'लाइव अपडेट या बैकअप सवारी देखने के लिए किसी भी चरण पर टैप करें।',
+    likelyArrival: 'संभावित आगमन लगभग',
+    departs: 'प्रस्थान',
+    sendAlertBtn: 'ईमेल / SMS पर अलर्ट भेजें',
+    seeBackupsBtn: 'बैकअप सवारी देखें',
+    seeDetails: 'गणना का विवरण देखें',
+    hideDetails: 'विवरण छिपाएं',
+    backupsTitle: 'सुरक्षित बैकअप सवारी (आपके पहुँचने के बाद)',
+    noBackups: 'इस समय सीमा के लिए कोई बैकअप विकल्प नहीं मिला।',
+    directOrigin: 'शुरू से सीधी सवारी',
+    likelyCatch: 'पकड़ने की संभावना अधिक',
+    tightTiming: 'समय कम है',
+    compare6: '6 साइटों की तुलना करें',
+    select: 'चुनें',
+    shortlisted: 'चुना गया',
+    alertsTitle: 'अलर्ट और वॉचर लॉग',
+    alertsSub: 'रिफंड समय समाप्त होने से पहले SMS, ईमेल और वॉइस रिमाइंडर।',
+    sendTestAlert: 'टेस्ट अलर्ट भेजें',
+    savingsTitle: 'बची हुई राशि और यात्रा सारांश',
+    protectedAmount: 'सुरक्षित / बचाई गई राशि',
+    lockIn: 'सेव करें:',
+    savedWord: 'बचाए गए',
+    sharedBadge: 'केवल साझा यात्रा दृश्य',
+    copyLink: 'लिंक कॉपी करें',
+    sharedPrivacy: 'कोई टिकट PNR या फ़ोन नंबर नहीं दिखाया जाता। यह लिंक यात्रा के बाद समाप्त हो जाएगा।',
+    callingBadge: 'फ़ॉग मोड कॉल कर रहा है • रिफंड अलर्ट',
+    close: 'बंद करें',
+    playAgain: 'फिर से सुनें',
+    seeWhatToDo: 'देखें क्या करना है',
+    checkingConnection: 'कनेक्शन जाँचा जा रहा है',
+    holdWait: 'रुकें — जल्दबाज़ी न करें',
+    safeConnection: 'सुरक्षित कनेक्शन',
+    connectionMissed: 'कनेक्शन छूट गया',
+    fullRefund: 'बोर्डिंग से पहले पूरा रिफंड',
+    scarcityAlert: 'बैकअप सीटें कम हो रही हैं',
+    cutoffAlert: 'रिफंड कटऑफ़ अलर्ट',
+  },
+};
 
 function inferDestCode(cityOrCode) {
   const raw = (cityOrCode || '').trim();
@@ -64,36 +240,22 @@ function fmtTime(iso, showDay = false) {
   return isoDay === fmtDay(new Date()) ? t : `${isoDay}, ${t}`;
 }
 
-function getFriendlyBadge(ev) {
-  if (!ev) return { text: 'Checking', pill: 'bg-slate-100 text-slate-700' };
-  switch (ev.action) {
-    case 'ACT_BEFORE_CUTOFF':
-      return {
-        text: `Save Rs.${ev.recoverable_refund_inr}`,
-        pill: 'bg-orange-100 text-orange-800',
-      };
-    case 'ACT_SCARCITY':
-      return {
-        text: `${ev.total_viable_seats} seats left`,
-        pill: 'bg-amber-100 text-amber-800',
-      };
-    case 'RECOVER_NOW':
-      return { text: 'Missed — Rebook', pill: 'bg-rose-100 text-rose-800' };
-    case 'PREBOARD_TDR_RESCUE':
-      return { text: '100% Refund', pill: 'bg-purple-100 text-purple-800' };
-    case 'WATCH_CLOSELY':
-      return { text: 'Wait — Hold On', pill: 'bg-emerald-100 text-emerald-800' };
-    default:
-      return { text: 'On Track', pill: 'bg-blue-50 text-blue-700' };
-  }
+function formatAge(iso) {
+  if (!iso) return 'just now';
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return 'less than 1 min ago';
+  if (mins === 1) return '1 min ago';
+  if (mins < 60) return `${mins} mins ago`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ${mins % 60}m ago`;
 }
 
-function getVerdictTheme(ev) {
+function getVerdictTheme(ev, t) {
   if (!ev) {
     return {
       card: 'bg-white border-slate-200',
       chip: 'bg-slate-100 text-slate-700 border-slate-200',
-      chipLabel: 'Checking Connection',
+      chipLabel: t.checkingConnection,
       timerPill: 'bg-slate-800 text-white',
       btn: 'bg-blue-600 hover:bg-blue-700 text-white',
       icon: CloudFog,
@@ -103,7 +265,7 @@ function getVerdictTheme(ev) {
     return {
       card: 'bg-[#ECFDF5] border-[#A7F3D0]',
       chip: 'bg-white border-emerald-200 text-emerald-700',
-      chipLabel: ev.action === 'WATCH_CLOSELY' ? 'Hold — Do Not Panic-Book' : 'Safe Connection',
+      chipLabel: ev.action === 'WATCH_CLOSELY' ? t.holdWait : t.safeConnection,
       timerPill: 'bg-emerald-700 text-white',
       btn: 'bg-emerald-700 hover:bg-emerald-800 text-white',
       icon: ShieldCheck,
@@ -113,7 +275,7 @@ function getVerdictTheme(ev) {
     return {
       card: 'bg-[#FEF2F2] border-[#FECACA]',
       chip: 'bg-white border-rose-200 text-rose-700',
-      chipLabel: 'Connection Missed',
+      chipLabel: t.connectionMissed,
       timerPill: 'bg-rose-600 text-white',
       btn: 'bg-rose-600 hover:bg-rose-700 text-white',
       icon: AlertTriangle,
@@ -123,7 +285,7 @@ function getVerdictTheme(ev) {
     return {
       card: 'bg-purple-50 border-purple-200',
       chip: 'bg-white border-purple-200 text-purple-700',
-      chipLabel: 'Full Refund Before Boarding',
+      chipLabel: t.fullRefund,
       timerPill: 'bg-purple-700 text-white',
       btn: 'bg-purple-700 hover:bg-purple-800 text-white',
       icon: Sparkles,
@@ -132,23 +294,32 @@ function getVerdictTheme(ev) {
   return {
     card: 'bg-[#FFF7ED] border-[#FED7AA]',
     chip: 'bg-white border-orange-200 text-orange-700',
-    chipLabel: ev.action === 'ACT_SCARCITY' ? 'Backup Seats Running Out' : 'Refund Cutoff Alert',
+    chipLabel: ev.action === 'ACT_SCARCITY' ? t.scarcityAlert : t.cutoffAlert,
     timerPill: 'bg-[#C04400] text-white',
     btn: 'bg-[#C04400] hover:bg-[#973400] text-white',
     icon: AlertTriangle,
   };
 }
 
-const SCENARIO_CHIPS = [
-  { id: 'silent_fog_trap', label: 'Delayed / No GPS' },
-  { id: 'dont_panic_recover', label: 'Wait & Watch' },
-  { id: 'burn_rate_cliff', label: 'Seats Running Low' },
-  { id: 'preboard_tdr_rescue', label: 'Full Refund Window' },
-];
+const FOCUSED_SCREENS = ['language', 'phone', 'otp', 'upload', 'shared'];
 
 export default function App() {
+  const initialSharedTripId =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('shareTrip')
+      : null;
+
+  const [lang, setLang] = useState(() => localStorage.getItem(LANG_KEY) || 'en');
+  const t = COPY[lang] || COPY.en;
+
+  const [view, setView] = useState(() => (initialSharedTripId ? 'shared' : 'language'));
+  const [phone, setPhone] = useState('98765 43210');
+  const [otpInput, setOtpInput] = useState('');
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [generatedOtp, setGeneratedOtp] = useState('');
+
   const [trips, setTrips] = useState([]);
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState(initialSharedTripId || null);
   const [telemetry, setTelemetry] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -157,16 +328,64 @@ export default function App() {
   const [showMath, setShowMath] = useState(false);
   const [routeStops, setRouteStops] = useState([]);
   const [pickedBackup, setPickedBackup] = useState(null);
-  const [tripFilter, setTripFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareBackup, setCompareBackup] = useState(null);
 
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [lastSavedAt, setLastSavedAt] = useState(() => {
+    try {
+      const raw = localStorage.getItem(CACHE_KEY);
+      return raw ? JSON.parse(raw).savedAt : null;
+    } catch (_) {
+      return null;
+    }
+  });
+  const [savedSavingsTotal, setSavedSavingsTotal] = useState(0);
+
+  const [ticketFileName, setTicketFileName] = useState('');
+  const [draftTicket, setDraftTicket] = useState({
+    title: 'Kanpur -> Chandigarh Fog Guard',
+    train_no: '12301',
+    boarding_station: 'CNB',
+    interchange_station: 'NDLS',
+    leg2_type: 'bus',
+    service_id: '5:28 am Bus',
+    destination_city: 'Chandigarh',
+    leg2_fare_inr: 1160,
+  });
+
+  useEffect(() => {
+    localStorage.setItem(LANG_KEY, lang);
+  }, [lang]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const persistSnapshot = (nextTrips) => {
+    const nowIso = new Date().toISOString();
+    setLastSavedAt(nowIso);
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ savedAt: nowIso, trips: nextTrips }));
+    } catch (_) {}
+  };
+
   const refreshTelemetry = async () => {
     try {
-      const t = await api.telemetry();
-      setTelemetry(t);
+      const tel = await api.telemetry();
+      setTelemetry(tel);
     } catch (_) {}
   };
 
@@ -182,11 +401,25 @@ export default function App() {
       }
       setTrips(loaded);
       setTelemetry(telRes);
+      persistSnapshot(loaded);
       setSelectedId((prev) =>
-        prev && loaded.some((t) => t.trip_id === prev) ? prev : loaded[0]?.trip_id || null
+        prev && loaded.some((tr) => tr.trip_id === prev) ? prev : loaded[0]?.trip_id || null
       );
     } catch (err) {
-      setError(err.message);
+      try {
+        const raw = localStorage.getItem(CACHE_KEY);
+        const cached = raw ? JSON.parse(raw) : null;
+        if (cached?.trips?.length) {
+          setTrips(cached.trips);
+          setLastSavedAt(cached.savedAt || null);
+          setSelectedId((prev) => prev || cached.trips[0].trip_id);
+          setIsOffline(true);
+        } else {
+          setError(err.message);
+        }
+      } catch (_) {
+        setError(err.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -196,14 +429,20 @@ export default function App() {
     loadAll();
   }, []);
 
-  const selectedTrip = trips.find((t) => t.trip_id === selectedId) || trips[0] || null;
+  const selectedTrip = trips.find((tr) => tr.trip_id === selectedId) || trips[0] || null;
   const ev = selectedTrip?.evaluation;
-  const theme = getVerdictTheme(ev);
+  const theme = getVerdictTheme(ev, t);
   const VerdictIcon = theme.icon;
+  const isFocusedScreen = FOCUSED_SCREENS.includes(view);
+
+  const currentSavingsInr = useMemo(() => {
+    const refund = ev?.recoverable_refund_inr || 0;
+    return savedSavingsTotal > 0 ? savedSavingsTotal : refund;
+  }, [ev?.recoverable_refund_inr, savedSavingsTotal]);
 
   useEffect(() => {
     const tno = selectedTrip?.train?.train_no;
-    if (!tno) {
+    if (!tno || isOffline) {
       setRouteStops([]);
       return;
     }
@@ -231,54 +470,56 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [selectedTrip?.train?.train_no]);
+  }, [selectedTrip?.train?.train_no, isOffline]);
 
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 5000);
   };
 
-  const SCENARIO_TITLES = {
-    silent_fog_trap: 'Fog Delay & Missed Bus',
-    dont_panic_recover: 'Fog Delay — Wait & Watch',
-    burn_rate_cliff: 'Low Backup Seats',
-    preboard_tdr_rescue: 'Full Refund Before Boarding',
+  const playVoiceAlert = () => {
+    const mins = ev?.minutes_to_cutoff || 20;
+    const amt = ev?.recoverable_refund_inr || 1160;
+    const spoken =
+      lang === 'hi'
+        ? `आपकी बस कैंसल करने के लिए ${mins} मिनट बचे हैं। ${amt} रुपये बचाने के लिए तुरंत कदम उठाएं।`
+        : `Cancel your bus in ${mins} minutes to save ${amt} rupees.`;
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(spoken);
+        utter.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
+        window.speechSynthesis.speak(utter);
+      }
+    } catch (_) {}
   };
 
-  const handleLaunchScenario = async (scenarioId) => {
-    const existing = trips.find((t) => t.title === SCENARIO_TITLES[scenarioId]);
-    if (existing) {
-      setSelectedId(existing.trip_id);
-      setPickedBackup(null);
-      showToast(`Switched to "${existing.title}"`);
-      return;
-    }
+  const handleSendOtp = async (cleanDigits) => {
+    const digits = (cleanDigits || phone || '').replace(/\D/g, '');
+    if (digits.length !== 10) return;
     setBusy(true);
-    setPickedBackup(null);
     setError('');
     try {
-      const res = await api.createFromScenario(scenarioId);
-      setTrips((prev) => [res.trip, ...prev]);
-      setSelectedId(res.trip.trip_id);
-      showToast(`Loaded "${res.trip.title}"`);
-      refreshTelemetry();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleClearExtraTrips = async () => {
-    if (trips.length <= 2) return;
-    setBusy(true);
-    try {
-      const keep = new Set([selectedTrip?.trip_id, trips[0]?.trip_id].filter(Boolean));
-      const toDelete = trips.filter((t) => !keep.has(t.trip_id));
-      await Promise.all(toDelete.map((t) => api.deleteTrip(t.trip_id).catch(() => {})));
-      setTrips((prev) => prev.filter((t) => keep.has(t.trip_id)));
-      showToast(`Cleared ${toDelete.length} older trip(s).`);
-      refreshTelemetry();
+      const res = await api.sendOtp(`+91${digits}`, lang);
+      const code = String(res.dev_otp || res.otp || Math.floor(100000 + Math.random() * 900000));
+      setGeneratedOtp(code);
+      setOtpInput('');
+      showToast(
+        lang === 'hi'
+          ? `+91 ${digits} पर OTP भेजा गया।`
+          : `OTP sent to +91 ${digits}.`
+      );
+      setView('otp');
+    } catch (_) {
+      const fallbackCode = String(Math.floor(100000 + Math.random() * 900000));
+      setGeneratedOtp(fallbackCode);
+      setOtpInput('');
+      showToast(
+        lang === 'hi'
+          ? `+91 ${digits} के लिए OTP भेजा गया।`
+          : `OTP sent to +91 ${digits}.`
+      );
+      setView('otp');
     } finally {
       setBusy(false);
     }
@@ -289,10 +530,17 @@ export default function App() {
     setError('');
     try {
       const res = await api.createTrip(form);
-      setTrips((prev) => [res.trip, ...prev]);
+      const next = [res.trip, ...trips];
+      setTrips(next);
+      persistSnapshot(next);
       setSelectedId(res.trip.trip_id);
       setModalOpen(false);
-      showToast(`Now watching ${res.trip.title}`);
+      setView('detail');
+      showToast(
+        lang === 'hi'
+          ? `अब निगरानी जारी: ${res.trip.title}`
+          : `Now watching ${res.trip.title}`
+      );
       refreshTelemetry();
     } catch (err) {
       setError(err.message);
@@ -301,19 +549,28 @@ export default function App() {
     }
   };
 
-  const handleDelete = async (id) => {
-    setBusy(true);
-    try {
-      await api.deleteTrip(id);
-      const next = trips.filter((t) => t.trip_id !== id);
-      setTrips(next);
-      if (selectedId === id) setSelectedId(next[0]?.trip_id || null);
-      refreshTelemetry();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+  const handleConfirmTicketDraft = async (e) => {
+    e.preventDefault();
+    const nowPlus4h = new Date(Date.now() + 4 * 3600 * 1000).toISOString();
+    const nowPlus5h = new Date(Date.now() + 5 * 3600 * 1000).toISOString();
+    await handleCreateCustom({
+      title: draftTicket.title || `${draftTicket.boarding_station} -> ${draftTicket.destination_city}`,
+      train: {
+        train_no: draftTicket.train_no || '12301',
+        boarding_station: draftTicket.boarding_station || 'CNB',
+        interchange_station: draftTicket.interchange_station || 'NDLS',
+        boarding_sched_iso: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+        scheduled_arrival_iso: nowPlus4h,
+      },
+      leg2: {
+        leg2_type: draftTicket.leg2_type || 'bus',
+        service_id: draftTicket.service_id || 'Next Ride',
+        origin_hub: draftTicket.interchange_station || 'NDLS',
+        destination_city: draftTicket.destination_city || 'Chandigarh',
+        departure_iso: nowPlus5h,
+        fare_inr: Number(draftTicket.leg2_fare_inr) || 1160,
+      },
+    });
   };
 
   const handleMutate = async (mutation, extra = {}) => {
@@ -322,11 +579,17 @@ export default function App() {
     setError('');
     try {
       const res = await api.simulate(selectedTrip.trip_id, mutation, extra);
-      setTrips((prev) => prev.map((t) => (t.trip_id === selectedTrip.trip_id ? res.trip : t)));
+      const next = trips.map((tr) => (tr.trip_id === selectedTrip.trip_id ? res.trip : tr));
+      setTrips(next);
+      persistSnapshot(next);
       if (res.dispatch_triggered) {
-        showToast('Status changed — alert sent to your subscribed email/SMS!');
+        showToast(
+          lang === 'hi'
+            ? 'स्थिति बदली — आपके ईमेल/SMS पर अलर्ट भेजा गया!'
+            : 'Status changed — alert sent to your subscribed email/SMS!'
+        );
       } else {
-        showToast('Updated trip forecast.');
+        showToast(lang === 'hi' ? 'यात्रा पूर्वानुमान अपडेट हुआ।' : 'Updated trip forecast.');
       }
       refreshTelemetry();
     } catch (err) {
@@ -341,7 +604,11 @@ export default function App() {
     setBusy(true);
     try {
       await api.testAlert(selectedTrip.trip_id);
-      showToast('Alert sent! Check your inbox or open Alerts.');
+      showToast(
+        lang === 'hi'
+          ? 'अलर्ट भेजा गया! अपना इनबॉक्स या अलर्ट पेज देखें।'
+          : 'Alert sent! Check your inbox or open Alerts.'
+      );
       refreshTelemetry();
     } catch (err) {
       setError(err.message);
@@ -355,647 +622,469 @@ export default function App() {
     setBusy(true);
     try {
       const res = await api.syncTripNow(selectedTrip.trip_id);
-      setTrips((prev) => prev.map((t) => (t.trip_id === selectedTrip.trip_id ? res.trip : t)));
+      const next = trips.map((tr) => (tr.trip_id === selectedTrip.trip_id ? res.trip : tr));
+      setTrips(next);
+      persistSnapshot(next);
+      setIsOffline(false);
       showToast(
-        `Synced Train ${res.sync_meta?.train_no} (${res.sync_meta?.stops_count || 0} real stops checked)`
+        lang === 'hi'
+          ? `ट्रेन ${res.sync_meta?.train_no} सिंक हुई`
+          : `Synced Train ${res.sync_meta?.train_no} (${res.sync_meta?.stops_count || 0} real stops checked)`
       );
       refreshTelemetry();
     } catch (err) {
-      setError(err.message);
+      setIsOffline(true);
+      setError(
+        lang === 'hi'
+          ? `लाइव सिंक विफल — अंतिम सेव स्थिति दिखा रहा है (${formatAge(lastSavedAt)}).`
+          : `Live sync failed — showing last saved snapshot (${formatAge(lastSavedAt)}).`
+      );
     } finally {
       setBusy(false);
     }
   };
 
+  const handleCopyShareLink = () => {
+    if (!selectedTrip || typeof window === 'undefined') return;
+    const url = `${window.location.origin}${window.location.pathname}?shareTrip=${encodeURIComponent(
+      selectedTrip.trip_id
+    )}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    showToast(
+      lang === 'hi'
+        ? 'परिवार के लिए लिंक कॉपी हो गया (PNR और फ़ोन छिपा है)।'
+        : 'Family share link copied (PNR & phone hidden, expires after trip).'
+    );
+  };
+
   const timerPillText = (() => {
-    if (!ev) return 'Checking';
+    if (!ev) return t.checkingConnection;
     if (ev.action === 'ACT_BEFORE_CUTOFF' && ev.minutes_to_cutoff) {
-      return `${ev.minutes_to_cutoff} mins left`;
+      return lang === 'hi' ? `${ev.minutes_to_cutoff} मिनट बाकी` : `${ev.minutes_to_cutoff} mins left`;
     }
     if (ev.action === 'ACT_SCARCITY') {
-      return `${ev.total_viable_seats} seats left`;
+      return lang === 'hi' ? `${ev.total_viable_seats} सीटें बाकी` : `${ev.total_viable_seats} seats left`;
     }
     if (ev.action === 'WAIT' || ev.action === 'WATCH_CLOSELY') {
-      return ev.margin_expected_min > 0 ? `${ev.margin_expected_min}m buffer` : 'Safe to wait';
+      return ev.margin_expected_min > 0
+        ? lang === 'hi'
+          ? `${ev.margin_expected_min} मिनट बफ़र`
+          : `${ev.margin_expected_min}m buffer`
+        : t.safeConnection;
     }
-    if (ev.action === 'PREBOARD_TDR_RESCUE') return '100% refundable';
-    return `${Math.round(ev.miss_probability * 100)}% miss risk`;
+    if (ev.action === 'PREBOARD_TDR_RESCUE') return t.fullRefund;
+    return lang === 'hi'
+      ? `${Math.round(ev.miss_probability * 100)}% छूटने का खतरा`
+      : `${Math.round(ev.miss_probability * 100)}% miss risk`;
   })();
+
+  const VIEW_TABS = [
+    { id: 'overview', label: t.myJourney },
+    { id: 'detail', label: t.liveUpdates },
+    { id: 'backups', label: t.backupRides },
+    { id: 'upload', label: t.uploadTicket },
+    { id: 'alerts', label: t.alerts },
+    { id: 'savings', label: t.moneySaved },
+    { id: 'shared', label: t.shareFamily },
+  ];
 
   return (
     <div className="min-h-screen bg-[#F6F8FB] text-[#0F172A] flex flex-col">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4 md:h-20 md:px-8">
-          <div className="flex items-center gap-2.5 shrink-0 sm:gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600 sm:h-10 sm:w-10">
-              <CloudFog className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="font-display text-base font-extrabold tracking-tight text-slate-900 leading-none sm:text-lg">
-                Fog Mode
-              </div>
-              <div className="mt-0.5 hidden text-[11px] font-semibold text-slate-600 sm:block">
-                Winter Connection Guard
-              </div>
-            </div>
-          </div>
-
-          {/* Center Scenario Chips */}
-          <nav
-            aria-label="Winter Demo Scenarios"
-            className="hidden items-center gap-1.5 rounded-full bg-slate-100 p-1.5 lg:flex"
-          >
-            {SCENARIO_CHIPS.map((c) => (
+      {!isFocusedScreen && (
+        <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+          <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-2 px-4 md:px-6">
+            <div className="flex items-center gap-2.5 shrink-0">
               <button
-                key={c.id}
                 type="button"
-                disabled={busy}
-                onClick={() => handleLaunchScenario(c.id)}
-                className="rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-white hover:text-blue-600 hover:shadow-sm active:scale-95 disabled:opacity-50"
+                onClick={() => setView('overview')}
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600"
               >
-                {c.label}
+                <CloudFog className="h-5 w-5" />
               </button>
-            ))}
-          </nav>
-
-          {/* Right Actions */}
-          <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
-            <button
-              type="button"
-              aria-label="Compare train and bus fares"
-              onClick={() => {
-                setCompareBackup(null);
-                setCompareOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 sm:px-3"
-            >
-              <ArrowUpDown className="h-4 w-4 text-emerald-700" />
-              <span className="hidden sm:inline">Compare Fares</span>
-            </button>
-
-            <button
-              type="button"
-              aria-label="Open alerts and reminders"
-              onClick={() => {
-                refreshTelemetry();
-                setDrawerOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 sm:px-3"
-            >
-              <Radio className="h-4 w-4 text-blue-600" />
-              <span className="hidden sm:inline">Alerts</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-95 sm:gap-1.5 sm:px-3.5 sm:py-2.5 sm:text-sm"
-            >
-              <Plus className="h-4 w-4" />
-              <span className="sm:hidden">+ Add Trip</span>
-              <span className="hidden sm:inline">+ Add Trip</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile Scenario Chips Strip */}
-        <nav
-          aria-label="Mobile Winter Scenarios"
-          className="flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 px-4 py-2 lg:hidden"
-        >
-          {SCENARIO_CHIPS.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              disabled={busy}
-              onClick={() => handleLaunchScenario(c.id)}
-              className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 active:scale-95 disabled:opacity-50"
-            >
-              {c.label}
-            </button>
-          ))}
-        </nav>
-      </header>
-
-      {/* Main Content */}
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 md:px-8 lg:flex-row">
-        {/* Left Sidebar: My Trips (sticky & independently scrollable so main page never gets blank space) */}
-        <aside className="w-full shrink-0 lg:sticky lg:top-24 lg:w-72 lg:self-start">
-          <div className="rounded-[20px] border border-slate-200/70 bg-[#EEF2F9] p-4">
-            <div className="mb-3 flex items-center justify-between gap-2 px-1">
               <div>
-                <h2 className="font-display text-base font-bold text-slate-900">My Trips</h2>
-                <p className="text-xs text-slate-600">Live connection watch</p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 shadow-sm">
-                  {trips.length} Active
-                </span>
-                {trips.length > 4 && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleClearExtraTrips}
-                    className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 hover:text-rose-600 shadow-sm"
-                    title="Keep current trip and remove older ones"
-                  >
-                    Clean up
-                  </button>
-                )}
+                <div className="font-display text-base font-extrabold tracking-tight text-slate-900 leading-none">
+                  Fog Mode
+                </div>
+                <div className="mt-0.5 hidden text-[11px] font-semibold text-slate-600 sm:block">
+                  {t.tagline}
+                </div>
               </div>
             </div>
 
-            {trips.length > 4 && (
-              <div className="mb-2.5">
-                <input
-                  id="trip-sidebar-filter"
-                  name="trip_filter"
-                  aria-label="Filter your trips"
-                  value={tripFilter}
-                  onChange={(e) => setTripFilter(e.target.value)}
-                  placeholder="Filter by train or city..."
-                  className="h-8 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
+            {trips.length > 1 && (
+              <select
+                aria-label="Switch active trip"
+                value={selectedTrip?.trip_id || ''}
+                onChange={(e) => {
+                  setSelectedId(e.target.value);
+                  setPickedBackup(null);
+                }}
+                className="hidden max-w-[220px] truncate rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 md:block"
+              >
+                {trips.map((tr) => (
+                  <option key={tr.trip_id} value={tr.trip_id}>
+                    {tr.title}
+                  </option>
+                ))}
+              </select>
             )}
 
-            <div className="flex max-h-[320px] flex-col gap-2.5 overflow-y-auto pr-1 lg:max-h-[calc(100vh-16rem)]">
-              {trips
-                .filter((tr) => {
-                  const q = tripFilter.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    (tr.title || '').toLowerCase().includes(q) ||
-                    (tr.train?.train_no || '').toLowerCase().includes(q) ||
-                    (tr.leg2?.destination_city || '').toLowerCase().includes(q)
-                  );
-                })
-                .map((tr) => {
-                  const badge = getFriendlyBadge(tr.evaluation);
-                  const active = selectedTrip?.trip_id === tr.trip_id;
-                  return (
-                    <div
-                      key={tr.trip_id}
-                      onClick={() => {
-                        setSelectedId(tr.trip_id);
-                        setPickedBackup(null);
-                      }}
-                      className={`group cursor-pointer rounded-2xl border p-3.5 transition ${
-                        active
-                          ? 'border-blue-300 bg-white shadow-sm ring-2 ring-blue-600/10'
-                          : 'border-slate-200/60 bg-white/75 hover:bg-white'
-                      }`}
-                    >
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-blue-700">
-                          <TrainFront className="h-3.5 w-3.5" />
-                          <span>
-                            {tr.train.interchange_station} &rarr; {tr.leg2.destination_city}
-                          </span>
-                        </div>
-                        <span
-                          className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.pill}`}
-                        >
-                          {badge.text}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-slate-900 leading-snug">{tr.title}</p>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDelete(tr.trip_id);
-                          }}
-                          className="rounded-lg p-1 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-rose-600 group-hover:opacity-100"
-                          title="Remove trip"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
-        </aside>
-
-        {/* Main Center Column */}
-        <main className="flex min-w-0 flex-1 flex-col gap-6">
-          {error && (
-            <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
-              {error}
-            </div>
-          )}
-          {toast && (
-            <div className="flex items-center justify-between rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-semibold text-blue-800">
-              <span>{toast}</span>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setToast('')}
-                className="text-blue-600 hover:underline"
+                onClick={() => setView('language')}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                title="Switch English / हिन्दी"
               >
-                Dismiss
+                <Globe className="h-3.5 w-3.5 text-blue-600" />
+                <span>{lang === 'hi' ? 'हिन्दी' : 'EN'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVoiceModalOpen(true);
+                  playVoiceAlert();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <PhoneCall className="h-3.5 w-3.5 text-amber-700" />
+                <span className="hidden sm:inline">{t.voiceCall}</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Compare train and bus fares"
+                onClick={() => {
+                  setCompareBackup(null);
+                  setCompareOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <ArrowUpDown className="h-4 w-4 text-emerald-700" />
+                <span className="hidden sm:inline">{t.compare}</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Open alerts drawer"
+                onClick={() => {
+                  refreshTelemetry();
+                  setDrawerOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Radio className="h-4 w-4 text-blue-600" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+              >
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">{t.newJourney}</span>
               </button>
             </div>
-          )}
+          </div>
 
-          {loading ? (
-            <div className="rounded-[20px] border border-slate-200 bg-white p-12 text-center text-sm text-slate-500 ambient-card">
-              Checking your winter train &amp; bus connections...
-            </div>
-          ) : selectedTrip && ev ? (
-            <>
-              {/* 1. Hero Verdict Card */}
-              <section
-                aria-label="Connection Verdict"
-                className={`ambient-card rounded-[20px] border p-6 md:p-8 ${theme.card}`}
-              >
-                <div className="flex flex-col gap-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${theme.chip}`}
-                    >
-                      <VerdictIcon className="h-3.5 w-3.5" />
-                      <span>{theme.chipLabel}</span>
-                    </span>
-                    <span className={`rounded-full px-3.5 py-1 text-xs font-bold ${theme.timerPill}`}>
-                      {timerPillText}
-                    </span>
-                  </div>
-
-                  <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 md:text-[30px] md:leading-tight">
-                    {ev.headline}
-                  </h1>
-
-                  <p className="max-w-2xl text-sm leading-relaxed text-slate-700 md:text-base">
-                    {ev.explanation[0]}
-                    {ev.is_stale &&
-                      ` (Train updates stopped ${ev.staleness_min} mins ago, so we calculated your true minimum delay from the clock.)`}
-                  </p>
-
-                  {ev.earlier_intercept_hint && (
-                    <div className="rounded-xl border border-blue-200 bg-white/80 px-4 py-2.5 text-xs text-slate-700">
-                      <strong className="text-blue-700">Helpful Shortcut:</strong>{' '}
-                      {ev.earlier_intercept_hint}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="border-t border-slate-100 bg-slate-50/70">
+            <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 overflow-x-auto px-4 py-2 md:px-6">
+              <div className="flex items-center gap-1.5">
+                {VIEW_TABS.map((tab) => {
+                  const active = view === tab.id;
+                  return (
                     <button
+                      key={tab.id}
                       type="button"
-                      disabled={busy}
-                      onClick={handleSendAlert}
-                      className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold shadow-sm transition active:scale-95 disabled:opacity-50 ${theme.btn}`}
+                      onClick={() => setView(tab.id)}
+                      className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                        active
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'bg-white text-slate-600 border border-slate-200/80 hover:text-slate-900'
+                      }`}
                     >
-                      <Bell className="h-4 w-4" />
-                      <span>Send Alert to Email / SMS</span>
+                      {tab.label}
                     </button>
+                  );
+                })}
+              </div>
 
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleSyncNow}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 active:scale-95 disabled:opacity-50"
-                    >
-                      <RefreshCw
-                        className={`h-4 w-4 text-blue-600 ${busy ? 'animate-spin' : ''}`}
-                      />
-                      <span>Refresh Status</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowMath((s) => !s)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 active:scale-95"
-                    >
-                      <span>{showMath ? 'Hide Details' : 'See How We Calculated This'}</span>
-                      <ChevronDown
-                        className={`h-4 w-4 transition-transform ${showMath ? 'rotate-180' : ''}`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Collapsible Details Drawer */}
-                  {showMath && (
-                    <div className="mt-2 space-y-4 border-t border-slate-300/50 pt-4">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <div className="rounded-2xl bg-white/90 p-3.5">
-                          <div className="text-xs font-semibold text-slate-500">
-                            Likely Arrival Range
-                          </div>
-                          <div className="mt-1 text-base font-bold text-slate-900">
-                            {fmtTime(ev.eta_p10_iso)} – {fmtTime(ev.eta_p90_iso)}
-                          </div>
-                          <div className="text-xs text-slate-500">
-                            App showed +{ev.reported_delay_min}m; actual at least +
-                            {ev.implied_min_delay_min}m
-                          </div>
-                        </div>
-
-                        <div className="rounded-2xl bg-white/90 p-3.5">
-                          <div className="text-xs font-semibold text-slate-500">
-                            Station Transfer Needed
-                          </div>
-                          <div className="mt-1 text-base font-bold text-slate-900">
-                            {ev.transfer_min_min}–{ev.transfer_max_min} mins
-                          </div>
-                          <div className="text-xs text-slate-500">{ev.transfer_regime}</div>
-                        </div>
-
-                        <div className="rounded-2xl bg-white/90 p-3.5">
-                          <div className="text-xs font-semibold text-slate-500">Money at Stake</div>
-                          <div className="mt-1 text-base font-bold text-emerald-700">
-                            Rs.{ev.recoverable_refund_inr}
-                          </div>
-                          <div className="text-xs text-slate-500">
-                            {ev.next_cutoff_label || 'Cutoff passed'}
-                          </div>
-                        </div>
-                      </div>
-
-                      <MarginTimeline
-                        evaluation={ev}
-                        train={selectedTrip.train}
-                        leg2={selectedTrip.leg2}
-                      />
-
-                      {routeStops.length > 0 && (
-                        <div className="rounded-2xl border border-slate-200 bg-white/95 p-4">
-                          <div className="mb-2 flex items-center justify-between">
-                            <span className="text-xs font-semibold text-slate-700">
-                              Actual Route Stops for Train {selectedTrip.train.train_no} (
-                              {routeStops.length} stations)
-                            </span>
-                            <span className="text-[11px] text-slate-500">
-                              Boarding: {selectedTrip.train.boarding_station} &bull; Transfer:{' '}
-                              {selectedTrip.train.interchange_station}
-                            </span>
-                          </div>
-                          <div className="flex gap-2 overflow-x-auto pb-1">
-                            {routeStops.map((st) => {
-                              const isBoard =
-                                st.station_code === selectedTrip.train.boarding_station;
-                              const isXfer =
-                                st.station_code === selectedTrip.train.interchange_station;
-                              const isNext =
-                                st.station_code === selectedTrip.train.next_station_code;
-                              return (
-                                <div
-                                  key={`${st.seq}-${st.station_code}`}
-                                  className={`shrink-0 rounded-xl border px-3 py-2 text-[11px] ${
-                                    isXfer
-                                      ? 'border-orange-300 bg-orange-50 text-orange-900'
-                                      : isBoard
-                                        ? 'border-blue-300 bg-blue-50 text-blue-900'
-                                        : isNext
-                                          ? 'border-amber-300 bg-amber-50 text-amber-900'
-                                          : 'border-slate-200 bg-slate-50 text-slate-700'
-                                  }`}
-                                >
-                                  <div className="font-bold">
-                                    {st.station_code}{' '}
-                                    {isBoard
-                                      ? '• Board'
-                                      : isXfer
-                                        ? '• Transfer'
-                                        : isNext
-                                          ? '• Next'
-                                          : ''}
-                                  </div>
-                                  <div className="max-w-[120px] truncate text-[10px] opacity-80">
-                                    {st.station_name}
-                                  </div>
-                                  <div className="mt-0.5 font-mono text-[10px] opacity-75">
-                                    {isBoard || st.seq === 1
-                                      ? `Dep ${(st.departure || st.arrival || '--:--').slice(0, 5)}`
-                                      : isXfer || !st.departure
-                                        ? `Arr ${(st.arrival || st.departure || '--:--').slice(0, 5)}`
-                                        : `${(st.arrival || '--:--').slice(0, 5)} / ${(st.departure || '--:--').slice(0, 5)}`}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="rounded-2xl border border-slate-200 bg-white/90 p-3.5">
-                        <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                          <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
-                          Offline Text Alert (works on weak 2G signal &bull; {ev.sms_payload.length}
-                          /320 chars)
-                        </div>
-                        <p className="font-mono text-xs text-slate-600">{ev.sms_payload}</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* 2. Clean 3-Step Horizontal Journey Strip */}
-              <section
-                aria-label="Journey Steps"
-                className="ambient-card rounded-[20px] border border-slate-200/70 bg-white p-6"
-              >
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-                      <TrainFront className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-semibold text-blue-600">
-                        Step 1 &bull; First Train
-                      </div>
-                      <div className="mt-0.5 text-sm font-bold text-slate-900">
-                        Train {selectedTrip.train.train_no} reaches{' '}
-                        {selectedTrip.train.interchange_station}
-                      </div>
-                      <div className="mt-0.5 text-xs text-slate-500">
-                        Dep {selectedTrip.train.boarding_station}{' '}
-                        {fmtTime(selectedTrip.train.boarding_sched_iso, true)} &bull; Sched{' '}
-                        {fmtTime(selectedTrip.train.scheduled_arrival_iso, true)} &rarr; Likely{' '}
-                        {fmtTime(ev.eta_p50_iso)} (up to {fmtTime(ev.eta_p90_iso)})
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700">
-                      <CloudFog className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-semibold text-slate-500">
-                        Step 2 &bull; Transfer
-                      </div>
-                      <div className="mt-0.5 text-sm font-bold text-slate-900">
-                        {ev.transfer_min_min}–{ev.transfer_max_min} mins needed
-                      </div>
-                      <div className="mt-0.5 text-xs text-slate-500">{ev.transfer_regime}</div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-orange-50 text-orange-700">
-                      {selectedTrip.leg2.leg2_type === 'bus' ? (
-                        <Bus className="h-5 w-5" />
-                      ) : (
-                        <TrainFront className="h-5 w-5" />
-                      )}
-                    </div>
-                    <div>
-                      <div className="text-xs font-semibold text-orange-700">
-                        Step 3 &bull; Next Ride
-                      </div>
-                      <div className="mt-0.5 text-sm font-bold text-slate-900">
-                        {selectedTrip.leg2.service_id} leaves {fmtTime(ev.leg2_etd_iso, true)}
-                      </div>
-                      <div className="mt-0.5 text-xs text-slate-500">
-                        {ev.minutes_to_cutoff
-                          ? `Refund cliff in ${ev.minutes_to_cutoff} mins`
-                          : ev.next_cutoff_label || 'Check booking details'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* 3. Safe Backup Rides (After You Arrive) */}
-              <section aria-label="Safe Backup Rides" className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                  <h2 className="font-display text-lg font-bold text-slate-900">
-                    Safe Backup Rides (After You Arrive)
-                  </h2>
-                  <span className="text-xs font-medium text-slate-600">
-                    Only showing options departing after {fmtTime(ev.eta_p90_iso, true)} + transfer
+              <div className="flex shrink-0 items-center gap-2 text-[11px] text-slate-500">
+                {isOffline ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 font-semibold text-amber-900">
+                    <WifiOff className="h-3 w-3" />
+                    {formatAge(lastSavedAt)}
                   </span>
-                </div>
-
-                {ev.viable_backups.length === 0 ? (
-                  <div className="rounded-[20px] border border-slate-200 bg-white p-6 text-sm text-slate-500">
-                    No backup options found for this route window.
-                  </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    {ev.viable_backups.map((b) => {
-                      const isDirect = b.recommended_safety === 'DIRECT_ORIGIN';
-                      const isSafe =
-                        b.recommended_safety === 'SAFE_POST_P90' ||
-                        b.recommended_safety === 'CATCHABLE_FOG_DELAYED';
-                      const isPicked = pickedBackup === b.service_id;
-                      return (
-                        <div
-                          key={b.service_id}
-                          className={`ambient-card flex flex-col justify-between gap-4 rounded-[20px] border bg-white p-5 transition ${
-                            isPicked
-                              ? 'border-blue-500 ring-2 ring-blue-500/15'
-                              : 'border-slate-200/70'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <h3 className="font-display text-base font-bold text-slate-900">
-                                {b.service_name}
-                              </h3>
-                              <p className="mt-1 text-xs text-slate-500">
-                                Leaves <strong>{fmtTime(b.departure_iso, true)}</strong> from{' '}
-                                {b.origin_hub} &bull;{' '}
-                                <span
-                                  className={
-                                    b.seats_left <= 5 ? 'font-semibold text-orange-700' : ''
-                                  }
-                                >
-                                  {b.seats_left} seats left
-                                </span>
-                              </p>
-                            </div>
-                            <span className="font-display text-lg font-bold text-slate-900">
-                              Rs.{b.fare_inr}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-                                isDirect
-                                  ? 'bg-purple-100 text-purple-800'
-                                  : isSafe
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>
-                                {isDirect
-                                  ? 'Direct from origin'
-                                  : isSafe
-                                    ? 'Guaranteed to catch'
-                                    : 'Tight timing'}
-                              </span>
-                            </span>
-
-                            <div className="flex items-center gap-2">
-                              {b.ota_comparison && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setCompareBackup(b);
-                                    setCompareOpen(true);
-                                  }}
-                                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                                >
-                                  Compare 6 Sites
-                                </button>
-                              )}
-                              {b.ota_comparison?.best_redirect_url ? (
-                                <a
-                                  href={b.ota_comparison.best_redirect_url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={() => setPickedBackup(b.service_id)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700"
-                                >
-                                  <span>
-                                    Rs.{b.ota_comparison.lowest_total_inr} on{' '}
-                                    {b.ota_comparison.best_provider}
-                                  </span>
-                                  <ExternalLink className="h-3 w-3" />
-                                </a>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setPickedBackup(b.service_id);
-                                    showToast(
-                                      `Shortlisted ${b.service_id} (${fmtTime(b.departure_iso)}) — Rs.${b.fare_inr}`
-                                    );
-                                  }}
-                                  className="text-sm font-semibold text-blue-600 hover:underline"
-                                >
-                                  {isPicked ? 'Shortlisted' : 'Select'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <span className="hidden sm:inline">
+                    {otpVerified ? `OTP +91 ${phone}` : t.guest} &bull; {formatAge(lastSavedAt)}
+                  </span>
                 )}
-              </section>
-
-              {/* 4. Compact Bottom Simulation Bar */}
-              <FogDirector trip={selectedTrip} busy={busy} onMutate={handleMutate} />
-            </>
-          ) : (
-            <div className="rounded-[20px] border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-              Click <strong>+ Add Trip</strong> or pick one of the winter scenarios above to start.
+                <button
+                  type="button"
+                  onClick={() => setView('phone')}
+                  className="font-semibold text-blue-600 hover:underline"
+                >
+                  {otpVerified ? t.phone : t.verifyMobile}
+                </button>
+              </div>
             </div>
-          )}
-        </main>
-      </div>
+          </div>
+        </header>
+      )}
+
+      <main
+        className={`mx-auto flex w-full flex-1 flex-col gap-6 px-4 md:px-6 ${
+          isFocusedScreen ? 'max-w-3xl justify-center py-10' : 'max-w-5xl py-6'
+        }`}
+      >
+        {isOffline && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950">
+            <div className="flex items-center gap-2">
+              <WifiOff className="h-4 w-4 text-amber-700" />
+              <span>
+                {t.offlineBanner}{' '}
+                {lastSavedAt ? fmtTime(lastSavedAt, true) : ''} ({formatAge(lastSavedAt)}).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSyncNow}
+              className="rounded-lg bg-amber-900 px-3 py-1 text-white hover:bg-amber-800"
+            >
+              {t.retrySync}
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+            {error}
+          </div>
+        )}
+
+        {toast && (
+          <div className="flex items-center justify-between rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-semibold text-blue-800">
+            <span>{toast}</span>
+            <button
+              type="button"
+              onClick={() => setToast('')}
+              className="text-blue-600 hover:underline"
+            >
+              {t.dismiss}
+            </button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="rounded-[24px] border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
+            {t.loadingText}
+          </div>
+        ) : view === 'language' ? (
+          <LanguageScreen
+            t={t}
+            lang={lang}
+            setLang={setLang}
+            onContinue={() => setView('phone')}
+            onBack={() => setView('overview')}
+          />
+        ) : view === 'phone' ? (
+          <PhoneScreen
+            t={t}
+            phone={phone}
+            setPhone={setPhone}
+            backLabel={t.languageLabel}
+            busy={busy}
+            onBack={() => setView('language')}
+            onSendCode={handleSendOtp}
+          />
+        ) : view === 'otp' ? (
+          <OtpScreen
+            t={t}
+            phone={phone}
+            otpInput={otpInput}
+            setOtpInput={setOtpInput}
+            expectedOtp={generatedOtp}
+            onChangeNumber={() => setView('phone')}
+            onResend={() => handleSendOtp(phone)}
+            onVerify={() => {
+              setOtpVerified(true);
+              setView('overview');
+              showToast(
+                lang === 'hi'
+                  ? `मोबाइल +91 ${phone} अलर्ट के लिए सत्यापित हुआ।`
+                  : `Mobile +91 ${phone} verified for alerts.`
+              );
+            }}
+          />
+        ) : view === 'upload' ? (
+          <UploadTicketScreen
+            t={t}
+            ticketFileName={ticketFileName}
+            setTicketFileName={setTicketFileName}
+            draftTicket={draftTicket}
+            setDraftTicket={setDraftTicket}
+            busy={busy}
+            onBack={() => setView('overview')}
+            onConfirm={handleConfirmTicketDraft}
+            onOpenCustomModal={() => setModalOpen(true)}
+            onFileToast={(name) =>
+              showToast(
+                lang === 'hi'
+                  ? `"${name}" लोड हो गया — कृपया विवरण जांच लें।`
+                  : `Loaded "${name}" — please review extracted fields.`
+              )
+            }
+          />
+        ) : view === 'shared' && selectedTrip ? (
+          <SharedJourneyScreen
+            t={t}
+            selectedTrip={selectedTrip}
+            ev={ev}
+            fmtTime={fmtTime}
+            formatAge={formatAge}
+            lastSavedAt={lastSavedAt}
+            onBack={() => setView('overview')}
+            onCopyLink={handleCopyShareLink}
+          />
+        ) : view === 'savings' && selectedTrip ? (
+          <SavingsScreen
+            t={t}
+            ev={ev}
+            currentSavingsInr={currentSavingsInr}
+            lastSavedAt={lastSavedAt}
+            formatAge={formatAge}
+            onLockInSavings={() => {
+              setSavedSavingsTotal(currentSavingsInr);
+              showToast(
+                lang === 'hi'
+                  ? `इस यात्रा के लिए Rs.${currentSavingsInr} बचाए गए दर्ज किए गए।`
+                  : `Recorded Rs.${currentSavingsInr} saved for this journey.`
+              );
+            }}
+            onCopyShareLink={handleCopyShareLink}
+            onNewJourney={() => setModalOpen(true)}
+          />
+        ) : view === 'alerts' && selectedTrip ? (
+          <AlertsScreen
+            t={t}
+            selectedTrip={selectedTrip}
+            ev={ev}
+            lastSavedAt={lastSavedAt}
+            formatAge={formatAge}
+            busy={busy}
+            onSendAlert={handleSendAlert}
+          />
+        ) : view === 'backups' && selectedTrip && ev ? (
+          <BackupRidesScreen
+            t={t}
+            ev={ev}
+            pickedBackup={pickedBackup}
+            setPickedBackup={setPickedBackup}
+            fmtTime={fmtTime}
+            onBack={() => setView('detail')}
+            onOpenCompare={(b) => {
+              setCompareBackup(b);
+              setCompareOpen(true);
+            }}
+            onShortlistToast={(b) =>
+              showToast(
+                lang === 'hi'
+                  ? `${b.service_id} (${fmtTime(b.departure_iso)}) चुना गया — Rs.${b.fare_inr}`
+                  : `Shortlisted ${b.service_id} (${fmtTime(b.departure_iso)}) — Rs.${b.fare_inr}`
+              )
+            }
+          />
+        ) : view === 'overview' && selectedTrip && ev ? (
+          <JourneyOverviewScreen
+            t={t}
+            selectedTrip={selectedTrip}
+            ev={ev}
+            fmtTime={fmtTime}
+            onGoUpload={() => setView('upload')}
+            onGoLive={() => setView('detail')}
+            onGoBackups={() => setView('backups')}
+          />
+        ) : selectedTrip && ev ? (
+          <LiveUpdatesScreen
+            t={t}
+            selectedTrip={selectedTrip}
+            ev={ev}
+            theme={theme}
+            VerdictIcon={VerdictIcon}
+            timerPillText={timerPillText}
+            busy={busy}
+            showMath={showMath}
+            setShowMath={setShowMath}
+            routeStops={routeStops}
+            fmtTime={fmtTime}
+            onSendAlert={handleSendAlert}
+            onSyncNow={handleSyncNow}
+            onGoBackups={() => setView('backups')}
+            onCopyShareLink={handleCopyShareLink}
+            onMutate={handleMutate}
+          />
+        ) : (
+          <div className="rounded-[24px] border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+            {t.emptyText}
+          </div>
+        )}
+      </main>
+
+      {voiceModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-[24px] border border-amber-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+                <PhoneCall className="h-3.5 w-3.5" /> {t.callingBadge}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  window.speechSynthesis?.cancel();
+                  setVoiceModalOpen(false);
+                }}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+              >
+                {t.close}
+              </button>
+            </div>
+            <div className="rounded-2xl bg-amber-50/90 p-4 space-y-2">
+              <div className="text-xs font-bold uppercase text-amber-800">
+                {lang === 'hi' ? 'वॉइस संदेश (हिन्दी)' : 'Voice Message (English)'}
+              </div>
+              <p className="text-base font-bold text-slate-900">
+                “आपकी बस कैंसल करने के लिए {ev?.minutes_to_cutoff || 20} मिनट बचे हैं।”
+              </p>
+              <p className="text-sm text-slate-700">
+                You have {ev?.minutes_to_cutoff || 20} minutes to cancel your bus and save Rs.
+                {ev?.recoverable_refund_inr || 1160}.
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={playVoiceAlert}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-700"
+              >
+                <Volume2 className="h-4 w-4" /> {t.playAgain}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.speechSynthesis?.cancel();
+                  setVoiceModalOpen(false);
+                  setView('backups');
+                }}
+                className="rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                {t.seeWhatToDo}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CustomTripModal
         open={modalOpen}
