@@ -24,7 +24,7 @@ export default function FogDirector({ trip, busy, onMutate }) {
         <SlidersHorizontal className="h-4 w-4 text-blue-600" />
         <div>
           <span className="text-sm font-semibold text-slate-900">Simulate Winter Delays</span>
-          <p className="text-[11px] text-slate-500">Try real fog scenarios</p>
+          <p className="text-[11px] text-slate-600">Try real fog scenarios</p>
         </div>
       </div>
 

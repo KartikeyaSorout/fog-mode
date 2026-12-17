@@ -28,6 +28,7 @@ from fog_core.store import FogStore
 
 store = FogStore()
 sns = boto3.client("sns")
+s3_client = boto3.client("s3")
 scheduler = boto3.client("scheduler")
 lambda_client = boto3.client("lambda")
 
@@ -36,6 +37,8 @@ DECISION_FN_ARN = os.environ.get("DECISION_FN_ARN", "")
 DISPATCHER_FN_ARN = os.environ.get("DISPATCHER_FN_ARN", "")
 SCHEDULER_ROLE_ARN = os.environ.get("SCHEDULER_ROLE_ARN", "")
 SCHEDULER_GROUP = os.environ.get("SCHEDULER_GROUP", "default")
+WEB_BUCKET = os.environ.get("WEB_BUCKET", "")
+_ASSET_CACHE: dict[str, tuple[str, str]] = {}
 
 
 def _resp(status: int, body: Any) -> dict[str, Any]:
@@ -224,6 +227,49 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
     if method == "OPTIONS":
         return _resp(200, {"ok": True})
+
+    # Serve built SPA over HTTPS (mobile browsers enforce HTTPS and S3-website is HTTP-only)
+    if method == "GET" and WEB_BUCKET and (path == "/" or path.startswith("/assets/")):
+        key = "index.html" if path == "/" else path.lstrip("/")
+        if ".." in key:
+            return _resp(400, {"error": "Invalid asset path"})
+        if key != "index.html" and key in _ASSET_CACHE:
+            ctype, data = _ASSET_CACHE[key]
+            return {
+                "statusCode": 200,
+                "headers": {
+                    "Content-Type": ctype,
+                    "Cache-Control": "public, max-age=31536000, immutable",
+                },
+                "body": data,
+            }
+        try:
+            obj = s3_client.get_object(Bucket=WEB_BUCKET, Key=key)
+            data = obj["Body"].read().decode("utf-8")
+            ctype = (
+                "text/html; charset=utf-8"
+                if key.endswith(".html")
+                else "application/javascript; charset=utf-8"
+                if key.endswith(".js")
+                else "text/css; charset=utf-8"
+                if key.endswith(".css")
+                else "text/plain; charset=utf-8"
+            )
+            if key != "index.html":
+                _ASSET_CACHE[key] = (ctype, data)
+            return {
+                "statusCode": 200,
+                "headers": {
+                    "Content-Type": ctype,
+                    "Cache-Control": "no-cache" if key == "index.html" else "public, max-age=31536000, immutable",
+                },
+                "body": data,
+            }
+        except ClientError:
+            return _resp(404, {"error": f"Asset not found: {key}"})
+
+    if method == "GET" and path == "/favicon.ico":
+        return {"statusCode": 204, "body": ""}
 
     try:
         body = json.loads(event["body"]) if event.get("body") else {}

@@ -356,16 +356,16 @@ export default function App() {
     <div className="min-h-screen bg-[#F6F8FB] text-[#0F172A] flex flex-col">
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 md:h-20 md:px-8">
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4 md:h-20 md:px-8">
+          <div className="flex items-center gap-2.5 shrink-0 sm:gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600 sm:h-10 sm:w-10">
               <CloudFog className="h-5 w-5" />
             </div>
             <div>
-              <div className="font-display text-lg font-extrabold tracking-tight text-slate-900 leading-none">
+              <div className="font-display text-base font-extrabold tracking-tight text-slate-900 leading-none sm:text-lg">
                 Fog Mode
               </div>
-              <div className="mt-0.5 text-[11px] font-semibold text-slate-500">
+              <div className="mt-0.5 hidden text-[11px] font-semibold text-slate-600 sm:block">
                 Winter Connection Guard
               </div>
             </div>
@@ -390,14 +390,15 @@ export default function App() {
           </nav>
 
           {/* Right Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
             <button
               type="button"
+              aria-label="Compare train and bus fares"
               onClick={() => {
                 setCompareBackup(null);
                 setCompareOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 sm:px-3"
             >
               <ArrowUpDown className="h-4 w-4 text-emerald-700" />
               <span className="hidden sm:inline">Compare Fares</span>
@@ -405,11 +406,12 @@ export default function App() {
 
             <button
               type="button"
+              aria-label="Open alerts and reminders"
               onClick={() => {
                 refreshTelemetry();
                 setDrawerOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 sm:px-3"
             >
               <Radio className="h-4 w-4 text-blue-600" />
               <span className="hidden sm:inline">My Alerts</span>
@@ -418,13 +420,32 @@ export default function App() {
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-95 sm:text-sm"
+              className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 active:scale-95 sm:gap-1.5 sm:px-3.5 sm:py-2.5 sm:text-sm"
             >
               <Plus className="h-4 w-4" />
-              <span>Check My Trip</span>
+              <span className="sm:hidden">Check Trip</span>
+              <span className="hidden sm:inline">Check My Trip</span>
             </button>
           </div>
         </div>
+
+        {/* Mobile Scenario Chips Strip */}
+        <nav
+          aria-label="Mobile Winter Scenarios"
+          className="flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 px-4 py-2 lg:hidden"
+        >
+          {SCENARIO_CHIPS.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              disabled={busy}
+              onClick={() => handleLaunchScenario(c.id)}
+              className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 active:scale-95 disabled:opacity-50"
+            >
+              {c.label}
+            </button>
+          ))}
+        </nav>
       </header>
 
       {/* Main Content */}
@@ -435,7 +456,7 @@ export default function App() {
             <div className="mb-3 flex items-center justify-between gap-2 px-1">
               <div>
                 <h2 className="font-display text-base font-bold text-slate-900">My Trips</h2>
-                <p className="text-xs text-slate-500">Live connection watch</p>
+                <p className="text-xs text-slate-600">Live connection watch</p>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 shadow-sm">
@@ -773,7 +794,7 @@ export default function App() {
                   <h2 className="font-display text-lg font-bold text-slate-900">
                     Safe Backup Rides (After You Arrive)
                   </h2>
-                  <span className="text-xs font-medium text-slate-500">
+                  <span className="text-xs font-medium text-slate-600">
                     Only showing options departing after {fmtTime(ev.eta_p90_iso)} + transfer
                   </span>
                 </div>
