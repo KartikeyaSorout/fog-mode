@@ -1,68 +1,151 @@
-import React from 'react';
-import { ArrowLeft, Copy } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowLeft, Check, Copy, Link2, ShieldCheck } from 'lucide-react';
+import { api } from '../api';
+import './Dashboard.css';
 
 export default function SharedJourneyScreen({
-  t,
+  t = {},
+  lang = 'en',
   selectedTrip,
   ev,
-  fmtTime,
-  formatAge,
-  lastSavedAt,
   onBack,
-  onCopyLink,
 }) {
+  const [shareData, setShareData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const tripId = selectedTrip?.id || 'trip-12301';
+  const train = selectedTrip?.train || {};
+  const leg2 = selectedTrip?.leg2 || {};
+
+  const handleGenerate = async () => {
+    setLoading(true);
+    setCopied(false);
+    try {
+      const data = await api?.createShareLink?.(tripId);
+      if (data?.share_url) {
+        setShareData({ ...data, mode: 'live' });
+        setLoading(false);
+        return;
+      }
+      throw new Error('Missing share_url');
+    } catch {
+      const fallbackToken = `local-${Date.now().toString(36)}`;
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      setShareData({
+        token: fallbackToken,
+        share_url: `http://localhost:5173/s/${fallbackToken}`,
+        expires_at: expiresAt,
+        mode: 'offline',
+      });
+      setLoading(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!shareData?.share_url) return;
+    try {
+      await navigator.clipboard.writeText(shareData.share_url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-5 rounded-[24px] border border-slate-200/80 bg-white p-6 shadow-sm md:p-8">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to {t.myJourney}
-        </button>
-        <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
-          Shared journey view only
-        </span>
-        <button
-          type="button"
-          onClick={onCopyLink}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <Copy className="h-3.5 w-3.5" /> Copy link
-        </button>
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className="fog-card">
+        <div className="fog-card-top" style={{ alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={onBack}
+            className="fog-btn-outline"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <ArrowLeft size={14} />
+            <span>{t.back || 'Back'}</span>
+          </button>
+          <span className="fog-badge-blue">
+            {lang === 'hi' ? '24 घंटे का लिंक' : '24H PASS'}
+          </span>
+        </div>
 
-      <div>
-        <h1 className="font-display text-2xl font-bold text-slate-900">
-          {selectedTrip.train.boarding_station} &rarr; {selectedTrip.leg2.destination_city}
-        </h1>
-        <p className="mt-1 text-xs text-slate-500">
-          Updated {formatAge(lastSavedAt)} &bull; No ticket PNR or phone number shown. This link
-          expires after the trip.
+        <h2 className="fog-card-title" style={{ marginTop: 14 }}>
+          {lang === 'hi' ? 'परिवार के साथ शेयर करें' : 'Share with family'}
+        </h2>
+        <p className="fog-card-sub">
+          {lang === 'hi'
+            ? 'बिना लॉगिन के लाइव देरी और बफर स्थिति साझा करें। PNR और फोन नंबर शामिल नहीं हैं।'
+            : 'Login-free live status pass. PNR and phone numbers are strictly omitted.'}
         </p>
+
+        <div className="fog-cutoff-bar" style={{ marginTop: 12 }}>
+          <ShieldCheck size={16} />
+          <span>
+            {`Train ${train.train_no || '12301'} → ${leg2.destination_city || 'Chandigarh'} • Risk ${
+              ev?.risk_level || 'TIGHT'
+            }`}
+          </span>
+        </div>
+
+        <div className="fog-leg2-footer" style={{ marginTop: 16 }}>
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={loading}
+            className="fog-btn-blue"
+            style={{ width: '100%' }}
+          >
+            <Link2 size={15} />
+            <span>
+              {loading
+                ? lang === 'hi'
+                  ? 'लिंक बन रहा है...'
+                  : 'Generating link...'
+                : lang === 'hi'
+                  ? '24-घंटे का शेयर लिंक बनाएं'
+                  : 'Generate 24h share link'}
+            </span>
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-          <div className="text-xs font-bold text-blue-700">LEG 1</div>
-          <div className="mt-1 text-sm font-bold text-slate-900">
-            Train {selectedTrip.train.train_no} &rarr; {selectedTrip.train.interchange_station}
+      {shareData && (
+        <div className="fog-card">
+          <div className="fog-card-top" style={{ alignItems: 'center' }}>
+            <span className="fog-leg-label-blue">
+              {shareData.mode === 'live' ? 'BACKEND TOKEN' : 'OFFLINE DRAFT TOKEN'}
+            </span>
+            <span className="fog-badge-slate">Expires in 24h</span>
           </div>
-          <p className="mt-1 text-xs text-slate-600">
-            Likely arrival around {fmtTime(ev?.eta_p50_iso)} (up to {fmtTime(ev?.eta_p90_iso)})
-          </p>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-          <div className="text-xs font-bold text-orange-700">LEG 2</div>
-          <div className="mt-1 text-sm font-bold text-slate-900">
-            {selectedTrip.leg2.service_id} at {fmtTime(ev?.leg2_etd_iso)}
+
+          <div
+            style={{
+              marginTop: 10,
+              padding: '10px 12px',
+              borderRadius: 12,
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              fontSize: 12,
+              wordBreak: 'break-all',
+              fontWeight: 600,
+            }}
+          >
+            {shareData.share_url}
           </div>
-          <p className="mt-1 text-xs text-slate-600">
-            {ev?.headline || 'Monitoring connection status'}
-          </p>
+
+          <div className="fog-leg2-footer" style={{ marginTop: 12 }}>
+            <span className="fog-card-sub" style={{ fontSize: 11 }}>
+              {`Valid until ${new Date(shareData.expires_at).toLocaleString('en-IN')}`}
+            </span>
+            <button type="button" onClick={handleCopy} className="fog-btn-outline">
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
         </div>
-      </div>
-    </section>
+      )}
+    </div>
   );
 }

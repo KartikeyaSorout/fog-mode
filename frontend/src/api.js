@@ -1,77 +1,144 @@
-const LOCAL_FALLBACK_API =
-  typeof window !== 'undefined' &&
-  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-    ? 'http://127.0.0.1:8787'
-    : typeof window !== 'undefined' && window.location.origin.includes('execute-api')
-      ? window.location.origin
-      : '';
+const API_BASE =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
+  'http://localhost:8000';
 
-const DEFAULT_API_BASE = import.meta.env.VITE_API_URL || LOCAL_FALLBACK_API;
+const DEFAULT_TIMEOUT_MS = 10000;
 
-export function getApiBase() {
-  return (localStorage.getItem('fog_mode_api_url') || DEFAULT_API_BASE).replace(/\/+$/, '');
+async function request(
+  path,
+  { method = 'GET', body, headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS } = {}
+) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const init = {
+    method,
+    headers: { ...headers },
+    signal: controller.signal,
+  };
+
+  if (body !== undefined && body !== null) {
+    if (body instanceof FormData) {
+      init.body = body;
+    } else {
+      init.headers['Content-Type'] =
+        init.headers['Content-Type'] || 'application/json';
+      init.body = typeof body === 'string' ? body : JSON.stringify(body);
+    }
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}${path}`, init);
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json')
+      ? await res.json().catch(() => ({}))
+      : await res.text().catch(() => '');
+
+    if (!res.ok) {
+      const detail =
+        (data && typeof data === 'object' && (data.detail || data.message)) ||
+        `HTTP ${res.status}`;
+      const err = new Error(detail);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-export function getSessionId() {
-  let sid = localStorage.getItem('fog_mode_session_id');
-  if (!sid) {
-    sid = `fog-${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem('fog_mode_session_id', sid);
-  }
-  return sid;
+export async function healthCheck() {
+  return request('/health');
 }
 
-async function req(path, options = {}) {
-  const base = getApiBase();
-  if (!base) {
-    throw new Error('API URL not configured yet.');
-  }
-  const res = await fetch(`${base}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Fog-Session': getSessionId(),
-      ...(options.headers || {}),
-    },
+export async function sendOtp(phone) {
+  const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+  return request('/auth/send-otp', {
+    method: 'POST',
+    body: { phone: cleanPhone },
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+}
+
+export async function listTrips() {
+  return request('/trips');
+}
+
+export async function createTrip(tripPayload) {
+  return request('/trips', {
+    method: 'POST',
+    body: tripPayload,
+  });
+}
+
+export async function evaluateTrip(tripId, delayMinutes) {
+  const id = encodeURIComponent(tripId || 'trip-12301');
+  return request(`/trips/${id}/evaluate`, {
+    method: 'POST',
+    body: { delay_minutes: Number(delayMinutes) || 0 },
+  });
+}
+
+export async function getBackups(tripId) {
+  const id = encodeURIComponent(tripId || 'trip-12301');
+  return request(`/trips/${id}/backups`);
+}
+
+export async function parseTicket(fileOrFormData, note = '') {
+  let formData;
+  if (fileOrFormData instanceof FormData) {
+    formData = fileOrFormData;
+  } else {
+    formData = new FormData();
+    if (fileOrFormData) {
+      formData.append('file', fileOrFormData);
+    }
+    if (note) {
+      formData.append('note', note);
+    }
   }
-  return data;
+
+  return request('/tickets/parse', {
+    method: 'POST',
+    body: formData,
+    timeoutMs: 25000,
+  });
+}
+
+export async function createShareLink(tripId) {
+  const id = encodeURIComponent(tripId || 'trip-12301');
+  return request(`/trips/${id}/share`, {
+    method: 'POST',
+  });
+}
+
+export async function getShareLink(token) {
+  const safeToken = encodeURIComponent(token);
+  return request(`/share/${safeToken}`);
+}
+
+export async function triggerWakeupCall(payload) {
+  return request('/alerts/wakeup-call', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 20000,
+  });
 }
 
 export const api = {
-  health: () => req('/health'),
-  scenarios: () => req('/scenarios'),
-  sendOtp: (phone, lang = 'en') =>
-    req('/auth/send-otp', {
-      method: 'POST',
-      body: JSON.stringify({ phone, lang }),
-    }),
-  searchStations: (q = '') => req(`/catalog/stations?q=${encodeURIComponent(q)}`),
-  searchTrains: (q = '') => req(`/catalog/trains?q=${encodeURIComponent(q)}`),
-  getTrainStops: (trainNo) => req(`/catalog/trains/${encodeURIComponent(trainNo)}`),
-  getConnections: (fromStn, toStn = '', afterHhmm = '') =>
-    req(
-      `/catalog/connections?from_station=${encodeURIComponent(fromStn)}&to_station=${encodeURIComponent(toStn)}&after_hhmm=${encodeURIComponent(afterHhmm)}`
-    ),
-  compareFares: ({ from_station, to_station, to_city = '', mode = 'train', travel_class = '3A', date = '' }) =>
-    req(
-      `/compare/fares?from_station=${encodeURIComponent(from_station)}&to_station=${encodeURIComponent(to_station)}&to_city=${encodeURIComponent(to_city)}&mode=${encodeURIComponent(mode)}&travel_class=${encodeURIComponent(travel_class)}&date=${encodeURIComponent(date)}`
-    ),
-  getLiveSyncConfig: () => req('/live-sync/config'),
-  saveLiveSyncConfig: (payload) =>
-    req('/live-sync/config', { method: 'POST', body: JSON.stringify(payload) }),
-  listTrips: () => req('/trips'),
-  createFromScenario: (scenario_id, extra = {}) =>
-    req('/trips/from-scenario', { method: 'POST', body: JSON.stringify({ scenario_id, ...extra }) }),
-  createTrip: (payload) => req('/trips', { method: 'POST', body: JSON.stringify(payload) }),
-  deleteTrip: (id) => req(`/trips/${id}`, { method: 'DELETE' }),
-  simulate: (id, mutation, extra = {}) =>
-    req(`/trips/${id}/simulate`, { method: 'POST', body: JSON.stringify({ mutation, ...extra }) }),
-  syncTripNow: (id) => req(`/trips/${id}/sync-now`, { method: 'POST', body: '{}' }),
-  testAlert: (id) => req(`/trips/${id}/test-alert`, { method: 'POST', body: '{}' }),
-  subscribeEmail: (email) => req('/subscribe', { method: 'POST', body: JSON.stringify({ email }) }),
-  telemetry: () => req('/telemetry'),
+  baseUrl: API_BASE,
+  healthCheck,
+  sendOtp,
+  listTrips,
+  createTrip,
+  evaluateTrip,
+  getBackups,
+  parseTicket,
+  createShareLink,
+  getShareLink,
+  triggerWakeupCall,
 };
+
+export default api;

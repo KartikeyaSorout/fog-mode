@@ -1,136 +1,283 @@
-import React from 'react';
-import { ArrowLeft, Upload } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowLeft, CheckCircle2, FileText, Sparkles, UploadCloud } from 'lucide-react';
+import { api } from '../api';
+import './Dashboard.css';
 
 export default function UploadTicketScreen({
-  ticketFileName,
-  setTicketFileName,
-  draftTicket,
-  setDraftTicket,
-  busy,
+  t = {},
+  lang = 'en',
   onBack,
-  onConfirm,
-  onOpenCustomModal,
-  onFileToast,
+  onTripCreated,
 }) {
+  const [fileName, setFileName] = useState('');
+  const [trainNo, setTrainNo] = useState('12301');
+  const [fromStation, setFromStation] = useState('HWH');
+  const [toStation, setToStation] = useState('NDLS');
+  const [serviceId, setServiceId] = useState('VOLVO-2330');
+  const [destCity, setDestCity] = useState('Chandigarh');
+  const [fareInr, setFareInr] = useState('1160');
+  const [scheduledArrivalIso, setScheduledArrivalIso] = useState('2026-12-18T10:05:00+05:30');
+  const [leg2DepartureIso, setLeg2DepartureIso] = useState('2026-12-18T11:50:00+05:30');
+  const [parsing, setParsing] = useState(false);
+  const [ocrStatus, setOcrStatus] = useState('');
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileName(file.name);
+    setParsing(true);
+    setOcrStatus('');
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('ticket', file);
+
+    try {
+      const res = await api?.parseTicket?.(formData);
+      const parsed = res?.parsed || res?.trip || res || {};
+      const train = parsed.train || {};
+      const leg2 = parsed.leg2 || {};
+
+      if (train.train_no || parsed.train_no) setTrainNo(String(train.train_no || parsed.train_no));
+      if (train.boarding_station || parsed.from_station) {
+        setFromStation(String(train.boarding_station || parsed.from_station).toUpperCase());
+      }
+      if (train.interchange_station || parsed.to_station) {
+        setToStation(String(train.interchange_station || parsed.to_station).toUpperCase());
+      }
+      if (train.scheduled_arrival_iso) setScheduledArrivalIso(train.scheduled_arrival_iso);
+
+      if (leg2.service_id || parsed.service_id) {
+        setServiceId(String(leg2.service_id || parsed.service_id).toUpperCase());
+      }
+      if (leg2.destination_city || parsed.destination_city) {
+        setDestCity(String(leg2.destination_city || parsed.destination_city));
+      }
+      if (leg2.departure_iso) setLeg2DepartureIso(leg2.departure_iso);
+      if (leg2.fare_inr || parsed.fare_inr) {
+        setFareInr(String(leg2.fare_inr || parsed.fare_inr));
+      }
+
+      setOcrStatus(
+        lang === 'hi'
+          ? 'OCR से टिकट विवरण भर दिया गया है।'
+          : 'Parsed via OCR endpoint — review fields below.'
+      );
+    } catch {
+      setOcrStatus(
+        lang === 'hi'
+          ? 'बैकएंड ऑफ़लाइन है; मौजूदा फ़ॉर्म विवरण का उपयोग करें।'
+          : 'OCR server offline; using editable draft values.'
+      );
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const handleCreateTrip = async (e) => {
+    e.preventDefault();
+    const cleanFare = Math.max(0, Number(fareInr) || 1160);
+    const cleanTrain = (trainNo || '12301').trim();
+    const cleanFrom = (fromStation || 'HWH').trim().toUpperCase();
+    const cleanTo = (toStation || 'NDLS').trim().toUpperCase();
+    const cleanService = (serviceId || 'VOLVO-2330').trim().toUpperCase();
+    const cleanDest = (destCity || 'Chandigarh').trim();
+
+    const draftTrip = {
+      id: `trip-${Date.now()}`,
+      title: `${cleanTrain} (${cleanFrom} → ${cleanTo}) → ${cleanService} (${cleanDest})`,
+      train: {
+        train_no: cleanTrain,
+        boarding_station: cleanFrom,
+        interchange_station: cleanTo,
+        scheduled_arrival_iso: scheduledArrivalIso,
+      },
+      leg2: {
+        service_id: cleanService,
+        destination_city: cleanDest,
+        departure_iso: leg2DepartureIso,
+        fare_inr: cleanFare,
+      },
+    };
+
+    let finalTrip = draftTrip;
+    try {
+      const saved = await api?.createTrip?.(draftTrip);
+      if (saved && typeof saved === 'object') {
+        finalTrip = { ...draftTrip, ...(saved.trip || saved) };
+      }
+    } catch {
+      // Offline fallback: keep local trip
+    }
+
+    if (typeof onTripCreated === 'function') {
+      onTripCreated(finalTrip);
+    }
+  };
+
   return (
-    <section className="mx-auto w-full max-w-2xl rounded-[24px] border border-slate-200/80 bg-white p-6 shadow-sm md:p-8">
-      <button
-        type="button"
-        onClick={onBack}
-        className="mb-4 inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" /> Back
-      </button>
-
-      <h1 className="font-display text-2xl font-bold text-slate-900">Upload your ticket</h1>
-      <p className="mt-1 text-sm text-slate-600">
-        Add a screenshot to prefill train and connecting ride details, then confirm before watching.
-      </p>
-
-      <form onSubmit={onConfirm} className="mt-6 space-y-5">
-        <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-6 text-center transition hover:border-blue-400 hover:bg-blue-50/40">
-          <Upload className="h-6 w-6 text-blue-600" />
-          <span className="mt-2 text-sm font-semibold text-slate-800">
-            {ticketFileName || 'Choose ticket-screenshot.png'}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className="fog-card">
+        <div className="fog-card-top" style={{ alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={onBack}
+            className="fog-btn-outline"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <ArrowLeft size={14} />
+            <span>{t.back || 'Back'}</span>
+          </button>
+          <span className="fog-badge-blue">
+            <Sparkles size={11} style={{ marginRight: 4 }} />
+            <span>{lang === 'hi' ? 'टिकट पार्सर' : 'TICKET PARSER'}</span>
           </span>
-          <span className="mt-1 text-xs text-slate-500">PNG, JPG, or PDF screenshot</span>
+        </div>
+
+        <h2 className="fog-card-title" style={{ marginTop: 14 }}>
+          {lang === 'hi' ? 'टिकट अपलोड करें' : 'Upload ticket'}
+        </h2>
+        <p className="fog-card-sub">
+          {lang === 'hi'
+            ? 'IRCTC या बस टिकट का स्क्रीनशॉट चुनें, या विवरण जांचकर यात्रा जोड़ें।'
+            : 'Drop an IRCTC or bus screenshot for OCR parsing, or verify the legs below.'}
+        </p>
+
+        <label
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            marginTop: 14,
+            padding: '20px 14px',
+            borderRadius: 16,
+            border: '1.5px dashed #93c5fd',
+            background: '#eff6ff',
+            color: '#1d4ed8',
+            cursor: 'pointer',
+            textAlign: 'center',
+          }}
+        >
+          <UploadCloud size={26} />
+          <span style={{ fontSize: 13, fontWeight: 700 }}>
+            {parsing
+              ? lang === 'hi'
+                ? 'स्क्रीनशॉट पढ़ा जा रहा है...'
+                : 'Parsing screenshot with OCR...'
+              : fileName
+                ? fileName
+                : lang === 'hi'
+                  ? 'टिकट स्क्रीनशॉट चुनें (PNG / JPG)'
+                  : 'Choose ticket screenshot (PNG / JPG)'}
+          </span>
           <input
             type="file"
-            accept="image/*,.pdf"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) {
-                setTicketFileName(f.name);
-                onFileToast?.(f.name);
-              }
-            }}
+            accept="image/*"
+            onChange={handleFileChange}
+            style={{ display: 'none' }}
           />
         </label>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
-            <div className="text-xs font-bold uppercase text-blue-700">
-              Please check • Leg 1 Train
-            </div>
-            <input
-              value={draftTicket.train_no}
-              onChange={(e) => setDraftTicket((d) => ({ ...d, train_no: e.target.value }))}
-              placeholder="Train number (e.g. 12301)"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={draftTicket.boarding_station}
-                onChange={(e) =>
-                  setDraftTicket((d) => ({ ...d, boarding_station: e.target.value.toUpperCase() }))
-                }
-                placeholder="From (CNB)"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-              />
-              <input
-                value={draftTicket.interchange_station}
-                onChange={(e) =>
-                  setDraftTicket((d) => ({
-                    ...d,
-                    interchange_station: e.target.value.toUpperCase(),
-                  }))
-                }
-                placeholder="To (NDLS)"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-              />
-            </div>
-          </div>
+        {ocrStatus && (
+          <p className="fog-card-sub" style={{ marginTop: 10, fontWeight: 600, color: '#1e40af' }}>
+            {ocrStatus}
+          </p>
+        )}
+      </div>
 
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
-            <div className="text-xs font-bold uppercase text-orange-700">
-              Please check • Leg 2 Ride
-            </div>
+      <form
+        onSubmit={handleCreateTrip}
+        className="fog-card"
+        style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <FileText size={16} color="#2563eb" />
+          <span className="fog-leg-label-blue">
+            {lang === 'hi' ? 'पहचानी गई यात्रा' : 'PARSED JOURNEY LEGS'}
+          </span>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+          <div>
+            <label className="fog-card-sub" style={{ fontSize: 11, fontWeight: 700 }}>
+              Train No
+            </label>
             <input
-              value={draftTicket.destination_city}
-              onChange={(e) =>
-                setDraftTicket((d) => ({ ...d, destination_city: e.target.value }))
-              }
-              placeholder="Destination (Chandigarh)"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+              value={trainNo}
+              onChange={(e) => setTrainNo(e.target.value)}
+              className="fog-trip-select"
+              style={{ marginTop: 4, padding: '9px 10px' }}
             />
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={draftTicket.service_id}
-                onChange={(e) => setDraftTicket((d) => ({ ...d, service_id: e.target.value }))}
-                placeholder="Bus / Ride"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-              />
-              <input
-                type="number"
-                value={draftTicket.leg2_fare_inr}
-                onChange={(e) =>
-                  setDraftTicket((d) => ({ ...d, leg2_fare_inr: e.target.value }))
-                }
-                placeholder="Fare (INR)"
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-              />
-            </div>
+          </div>
+          <div>
+            <label className="fog-card-sub" style={{ fontSize: 11, fontWeight: 700 }}>
+              From
+            </label>
+            <input
+              value={fromStation}
+              onChange={(e) => setFromStation(e.target.value)}
+              className="fog-trip-select"
+              style={{ marginTop: 4, padding: '9px 10px' }}
+            />
+          </div>
+          <div>
+            <label className="fog-card-sub" style={{ fontSize: 11, fontWeight: 700 }}>
+              To
+            </label>
+            <input
+              value={toStation}
+              onChange={(e) => setToStation(e.target.value)}
+              className="fog-trip-select"
+              style={{ marginTop: 4, padding: '9px 10px' }}
+            />
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <button
-            type="submit"
-            disabled={busy}
-            className="w-full rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 sm:w-auto"
-          >
-            Yes, this is correct — Start watching
-          </button>
-          <button
-            type="button"
-            onClick={onOpenCustomModal}
-            className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 sm:w-auto"
-          >
-            Edit full details
-          </button>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div>
+            <label className="fog-card-sub" style={{ fontSize: 11, fontWeight: 700 }}>
+              Leg 2 Service
+            </label>
+            <input
+              value={serviceId}
+              onChange={(e) => setServiceId(e.target.value)}
+              className="fog-trip-select"
+              style={{ marginTop: 4, padding: '9px 10px' }}
+            />
+          </div>
+          <div>
+            <label className="fog-card-sub" style={{ fontSize: 11, fontWeight: 700 }}>
+              Destination
+            </label>
+            <input
+              value={destCity}
+              onChange={(e) => setDestCity(e.target.value)}
+              className="fog-trip-select"
+              style={{ marginTop: 4, padding: '9px 10px' }}
+            />
+          </div>
         </div>
+
+        <div>
+          <label className="fog-card-sub" style={{ fontSize: 11, fontWeight: 700 }}>
+            Leg 2 Fare (₹)
+          </label>
+          <input
+            type="number"
+            value={fareInr}
+            onChange={(e) => setFareInr(e.target.value)}
+            className="fog-trip-select"
+            style={{ marginTop: 4, padding: '9px 10px' }}
+          />
+        </div>
+
+        <button type="submit" className="fog-btn-blue" style={{ height: 46, marginTop: 4 }}>
+          <CheckCircle2 size={16} />
+          <span>{lang === 'hi' ? 'यात्रा सहेजें और देखें' : 'Save & open journey'}</span>
+        </button>
       </form>
-    </section>
+    </div>
   );
 }
