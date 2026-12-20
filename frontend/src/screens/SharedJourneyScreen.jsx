@@ -32,9 +32,10 @@ export default function SharedJourneyScreen({
     } catch {
       const fallbackToken = `local-${Date.now().toString(36)}`;
       const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
       setShareData({
         token: fallbackToken,
-        share_url: `http://localhost:5173/s/${fallbackToken}`,
+        share_url: `${origin}/s/${fallbackToken}`,
         expires_at: expiresAt,
         mode: 'offline',
       });

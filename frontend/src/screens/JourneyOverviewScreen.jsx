@@ -27,11 +27,24 @@ export default function JourneyOverviewScreen({
   const train = selectedTrip?.train || {};
   const leg2 = selectedTrip?.leg2 || {};
   const delayMin = ev?.delay_minutes ?? 36;
-  const bufferMin = ev?.buffer_minutes ?? 69;
-  const bufferH = Math.floor(bufferMin / 60);
-  const bufferM = bufferMin % 60;
+  const rawBufferMin = ev?.buffer_minutes ?? 69;
+  const absBuffer = Math.abs(Math.round(rawBufferMin));
+  const bufferH = Math.floor(absBuffer / 60);
+  const bufferM = absBuffer % 60;
+  const bufferText =
+    rawBufferMin < 0
+      ? `Missed by ${bufferH > 0 ? `${bufferH}h ` : ''}${String(bufferM).padStart(2, '0')}m`
+      : `Buffer: ${bufferH}h ${String(bufferM).padStart(2, '0')}m`;
   const riskPct = ev?.risk_pct ?? 28;
   const fare = leg2.fare_inr || ev?.refundable_inr || 1160;
+  const cutoffIso = ev?.refund_cutoff_iso;
+  const cutoffMinsLeft = cutoffIso ? Math.round((Date.parse(cutoffIso) - Date.now()) / 60000) : null;
+  const cutoffLabel =
+    cutoffMinsLeft !== null && !Number.isNaN(cutoffMinsLeft)
+      ? cutoffMinsLeft > 0
+        ? `Refund Cutoff • ${formatTime(cutoffIso)} (${cutoffMinsLeft}m left)`
+        : `Refund Cutoff passed (${formatTime(cutoffIso)})`
+      : `Refund Cutoff • ${formatTime(cutoffIso)}`;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -70,7 +83,7 @@ export default function JourneyOverviewScreen({
           (Sched {formatTime(train.scheduled_arrival_iso)})
         </p>
         <div className="fog-meta-chip">
-          Delay: {delayMin}m • Buffer: {bufferH}h {String(bufferM).padStart(2, '0')}m
+          Delay: {delayMin}m • {bufferText}
         </div>
       </button>
 
@@ -89,7 +102,7 @@ export default function JourneyOverviewScreen({
 
         <div className="fog-cutoff-bar">
           <AlertTriangle size={16} />
-          <span>Refund Cutoff • 20 mins left!</span>
+          <span>{cutoffLabel}</span>
         </div>
 
         <div className="fog-leg2-footer">

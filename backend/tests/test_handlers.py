@@ -345,6 +345,93 @@ class FogModeHandlerTests(unittest.TestCase):
         self.assertIn("text/html", resp["headers"]["Content-Type"])
         self.assertIn("Fog Mode", resp["body"])
 
+    def test_catalog_limit_nested_trip_evaluate_backups_and_share(self) -> None:
+        import handlers.api as api
+
+        fake = _make_fake_store()
+        with patch.object(api, "store", fake), patch.object(api, "scheduler", None), patch.object(api, "lambda_client", None):
+            # Default catalog search without query should list > 30 trains (up to requested limit)
+            cat_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "GET"}},
+                    "rawPath": "/catalog/trains",
+                    "queryStringParameters": {"q": "", "limit": "120"},
+                    "headers": {"x-fog-session": "sess-fe"},
+                },
+                None,
+            )
+            self.assertEqual(cat_resp["statusCode"], 200)
+            cat_body = json.loads(cat_resp["body"])
+            self.assertGreaterEqual(len(cat_body["trains"]), 100)
+
+            # Nested payload from UploadTicketScreen creates real catalog trip for 12417 -> 12015
+            create_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "POST"}},
+                    "rawPath": "/trips",
+                    "headers": {"x-fog-session": "sess-fe"},
+                    "body": json.dumps({
+                        "train": {"train_no": "12417", "boarding_station": "PRYJ", "interchange_station": "NDLS"},
+                        "leg2": {"service_id": "12015", "destination_city": "Ajmer", "fare_inr": 1160},
+                    }),
+                },
+                None,
+            )
+            self.assertEqual(create_resp["statusCode"], 201)
+            trip = json.loads(create_resp["body"])["trip"]
+            self.assertEqual(trip["train"]["train_no"], "12417")
+            self.assertEqual(trip["leg2"]["leg2_type"], "train")
+            tid = trip["trip_id"]
+
+            # Live evaluate updates reported delay and returns UI metrics
+            eval_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "POST"}},
+                    "rawPath": f"/trips/{tid}/evaluate",
+                    "headers": {"x-fog-session": "sess-fe"},
+                    "body": json.dumps({"delay_minutes": 140}),
+                },
+                None,
+            )
+            self.assertEqual(eval_resp["statusCode"], 200)
+            ev_body = json.loads(eval_resp["body"])["evaluation"]
+            self.assertEqual(ev_body["delay_minutes"], 140)
+            self.assertIn("risk_level", ev_body)
+
+            # Backups endpoint returns formatted corridor backups
+            bk_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "GET"}},
+                    "rawPath": f"/trips/{tid}/backups",
+                    "headers": {"x-fog-session": "sess-fe"},
+                },
+                None,
+            )
+            self.assertEqual(bk_resp["statusCode"], 200)
+            self.assertGreaterEqual(len(json.loads(bk_resp["body"])["backups"]), 1)
+
+            # Share token works end-to-end
+            sh_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "POST"}},
+                    "rawPath": f"/trips/{tid}/share",
+                    "headers": {"x-fog-session": "sess-fe", "host": "example.test"},
+                },
+                None,
+            )
+            self.assertEqual(sh_resp["statusCode"], 200)
+            token = json.loads(sh_resp["body"])["token"]
+            get_sh = api.handler(
+                {
+                    "requestContext": {"http": {"method": "GET"}},
+                    "rawPath": f"/share/{token}",
+                    "headers": {},
+                },
+                None,
+            )
+            self.assertEqual(get_sh["statusCode"], 200)
+            self.assertEqual(json.loads(get_sh["body"])["trip_id"], tid)
+
 
 if __name__ == "__main__":
     unittest.main()

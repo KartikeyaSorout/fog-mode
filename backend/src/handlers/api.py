@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
+import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fog_core.aws_clients import ClientError, get_boto_client
@@ -285,8 +287,92 @@ def _resolve_leg2_catalog_dep(
     return sched_arr_dt + timedelta(minutes=fallback_gap_min), None
 
 
+def _parse_ticket_text(text: str) -> dict[str, Any]:
+    raw = text or ""
+    train_match = re.search(r"\b(\d{5})\b", raw)
+    train_no = train_match.group(1) if train_match else "12301"
+
+    route_match = re.search(
+        r"\b([A-Z]{2,5})\s*(?:→|->|-|/|to)\s*([A-Z]{2,5})\b",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    from_station = route_match.group(1).upper() if route_match else ""
+    to_station = route_match.group(2).upper() if route_match else ""
+
+    info = get_train_with_stops(train_no)
+    if info and info.get("stops"):
+        stops = info["stops"]
+        if not from_station:
+            from_station = stops[0]["station_code"]
+        if not to_station:
+            to_station = stops[-1]["station_code"]
+    from_station = from_station or "HWH"
+    to_station = to_station or "NDLS"
+
+    svc_match = re.search(r"\b((?:VOLVO|RSRTC|NUEGO|HRTC|BUS)[-\s]?\d{2,5})\b", raw, re.I)
+    service_id = svc_match.group(1).upper().replace(" ", "-") if svc_match else "VOLVO-2330"
+
+    fare_match = re.search(r"(?:₹|rs\.?|inr)\s*([0-9]{2,5}(?:,[0-9]{3})?)", raw, re.I)
+    fare_inr = int(fare_match.group(1).replace(",", "")) if fare_match else 1160
+
+    dest_city = "Chandigarh"
+    for city in ("Chandigarh", "Jaipur", "Delhi", "New Delhi", "Dehradun", "Amritsar", "Agra", "Patna", "Lucknow", "Varanasi"):
+        if re.search(rf"\b{re.escape(city)}\b", raw, re.I):
+            dest_city = city
+            break
+
+    now_ist = datetime.now(IST).replace(second=0, microsecond=0)
+    return {
+        "train": {
+            "train_no": train_no,
+            "boarding_station": from_station,
+            "interchange_station": to_station,
+            "scheduled_arrival_iso": (now_ist + timedelta(minutes=110)).isoformat(),
+        },
+        "leg2": {
+            "service_id": service_id,
+            "destination_city": dest_city,
+            "departure_iso": (now_ist + timedelta(minutes=215)).isoformat(),
+            "fare_inr": fare_inr,
+        },
+    }
+
+
+def _evaluation_to_ui_fields(trip: dict[str, Any], ev: dict[str, Any]) -> dict[str, Any]:
+    train = trip.get("train") or {}
+    leg2 = trip.get("leg2") or {}
+    sched_arr = parse_iso(train.get("scheduled_arrival_iso") or ev.get("eta_p50_iso"))
+    eta_p50 = parse_iso(ev.get("eta_p50_iso") or train.get("scheduled_arrival_iso"))
+    dep_l2 = parse_iso(leg2.get("scheduled_dep_iso") or leg2.get("departure_iso"))
+    delay_min = max(0, int(train.get("reported_delay_min") or round((eta_p50 - sched_arr).total_seconds() / 60)))
+    buffer_min = int(round(ev.get("p50_buffer_min") if ev.get("p50_buffer_min") is not None else (dep_l2 - eta_p50).total_seconds() / 60))
+    miss_prob = float(ev.get("miss_probability") or 0.0)
+    risk_pct = max(0, min(99, int(round(miss_prob * 100))))
+    state = str(ev.get("physical_state") or "TIGHT").upper()
+    if buffer_min < 0 or state == "BROKEN":
+        risk_level = "MISSED" if buffer_min < 0 else "HIGH"
+    elif state == "AT_RISK" or risk_pct >= 65 or buffer_min < 35:
+        risk_level = "HIGH"
+    elif state == "TIGHT" or risk_pct >= 25 or buffer_min < 75:
+        risk_level = "TIGHT"
+    else:
+        risk_level = "LOW"
+    cutoff_iso = ev.get("next_cutoff_iso") or (dep_l2 - timedelta(minutes=30)).isoformat()
+    refundable = int(ev.get("next_cutoff_refund_inr") or leg2.get("ticket_fare_inr") or leg2.get("fare_inr") or 1160)
+    return {
+        "expected_arrival_iso": eta_p50.isoformat(),
+        "delay_minutes": delay_min,
+        "buffer_minutes": buffer_min,
+        "risk_level": risk_level,
+        "risk_pct": risk_pct,
+        "refund_cutoff_iso": cutoff_iso,
+        "refundable_inr": refundable,
+    }
+
+
 def _serve_spa_asset(path: str) -> dict[str, Any]:
-    key = "index.html" if path == "/" else path.lstrip("/")
+    key = "index.html" if (path == "/" or path.startswith("/s/")) else path.lstrip("/")
     if ".." in key:
         return _resp(400, {"error": "Invalid asset path"})
     if key != "index.html" and key in _ASSET_CACHE:
@@ -336,14 +422,33 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         return _resp(200, {"ok": True})
 
     # Serve built SPA over HTTPS (mobile browsers enforce HTTPS and S3-website is HTTP-only)
-    if method == "GET" and WEB_BUCKET and (path == "/" or path.startswith("/assets/")):
+    if method == "GET" and WEB_BUCKET and (path == "/" or path.startswith("/assets/") or path.startswith("/s/")):
         return _serve_spa_asset(path)
 
     if method == "GET" and path == "/favicon.ico":
         return {"statusCode": 204, "body": ""}
 
+    raw_body = event.get("body") or ""
+    if event.get("isBase64Encoded") and isinstance(raw_body, str):
+        try:
+            raw_body = base64.b64decode(raw_body).decode("utf-8", errors="ignore")
+        except Exception:
+            raw_body = ""
+
+    if method == "POST" and path == "/tickets/parse":
+        parsed_note = ""
+        filename = "ticket.png"
+        try:
+            jbody = json.loads(raw_body) if raw_body.strip().startswith("{") else {}
+            parsed_note = str(jbody.get("note") or jbody.get("text") or "")
+            filename = str(jbody.get("filename") or filename)
+        except Exception:
+            jbody = {}
+        parsed = _parse_ticket_text(f"{filename}\n{parsed_note or raw_body[:1200]}")
+        return _resp(200, {"source_file": filename, "engine": "catalog-parser", "note": parsed_note, "parsed": parsed})
+
     try:
-        body = json.loads(event["body"]) if event.get("body") else {}
+        body = json.loads(raw_body) if raw_body else {}
     except Exception:
         return _resp(400, {"error": "Invalid JSON body"})
 
@@ -362,13 +467,27 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             },
         )
 
+    if method == "POST" and path == "/auth/send-otp":
+        digits = "".join(ch for ch in str(body.get("phone") or "") if ch.isdigit())
+        if len(digits) != 10:
+            return _resp(400, {"error": "Valid 10-digit phone required"})
+        return _resp(200, {"sent": True, "phone": digits, "otp": "123456"})
+
     if method == "GET" and path == "/catalog/stations":
         q = qs.get("q", "")
-        return _resp(200, {"stations": search_stations(q, limit=40)})
+        try:
+            st_lim = max(1, min(300, int(qs.get("limit") or 60)))
+        except (TypeError, ValueError):
+            st_lim = 60
+        return _resp(200, {"stations": search_stations(q, limit=st_lim)})
 
     if method == "GET" and path == "/catalog/trains":
         q = qs.get("q", "")
-        return _resp(200, {"trains": search_trains(q, limit=60)})
+        try:
+            tr_lim = max(1, min(500, int(qs.get("limit") or 120)))
+        except (TypeError, ValueError):
+            tr_lim = 120
+        return _resp(200, {"trains": search_trains(q, limit=tr_lim), "catalog": get_catalog_stats()})
 
     if method == "GET" and path.startswith("/catalog/trains/"):
         tno = path.split("/")[-1].strip()
@@ -545,15 +664,36 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
     if method == "POST" and path == "/trips":
         now = datetime.now(IST).replace(second=0, microsecond=0)
-        train_no = str(body.get("train_no", "12301")).strip()
-        boarding_station = (body.get("boarding_station") or "").strip().upper()
-        interchange = (body.get("interchange_station") or "NDLS").strip().upper()
-        dest_station = (body.get("destination_station") or "").strip().upper()
+        train_in = body.get("train") if isinstance(body.get("train"), dict) else {}
+        leg2_in = body.get("leg2") if isinstance(body.get("leg2"), dict) else {}
+
+        train_no = str(body.get("train_no") or train_in.get("train_no") or "12301").strip()
+        boarding_station = str(body.get("boarding_station") or train_in.get("boarding_station") or "").strip().upper()
+        interchange = str(body.get("interchange_station") or train_in.get("interchange_station") or "").strip().upper()
+        if not interchange or not boarding_station:
+            try:
+                tinfo = get_train_with_stops(train_no)
+            except Exception:
+                tinfo = None
+            if tinfo and tinfo.get("stops"):
+                stops = tinfo["stops"]
+                if not boarding_station:
+                    boarding_station = str(stops[0].get("station_code") or "ORIG").upper()
+                if not interchange:
+                    interchange = str(stops[-1].get("station_code") or "NDLS").upper()
+                    if len(stops) >= 2 and interchange == boarding_station:
+                        interchange = str(stops[-1].get("station_code") or "NDLS").upper()
+            interchange = interchange or "NDLS"
+
+        dest_station = str(body.get("destination_station") or leg2_in.get("destination_station") or "").strip().upper()
         dest_st_obj = get_station(dest_station) if dest_station else None
-        raw_dest_city = (body.get("destination_city") or "").strip()
+        raw_dest_city = str(body.get("destination_city") or leg2_in.get("destination_city") or "").strip()
         dest_city = raw_dest_city or (dest_st_obj["name"] if dest_st_obj else (dest_station or "Chandigarh"))
-        leg2_station = (body.get("leg2_departure_station") or interchange).strip()
-        leg2_type = body.get("leg2_type", "bus")
+        leg2_station = str(body.get("leg2_departure_station") or leg2_in.get("departure_station") or interchange).strip()
+        leg2_service_id = str(body.get("leg2_service_id") or leg2_in.get("service_id") or "").strip()
+        leg2_type = str(body.get("leg2_type") or leg2_in.get("leg2_type") or ("train" if leg2_service_id.isdigit() and 4 <= len(leg2_service_id) <= 5 else "bus")).strip().lower()
+        if not leg2_service_id:
+            leg2_service_id = "12015" if leg2_type == "train" else "VOLVO-2330"
 
         phone_e164 = (body.get("phone_e164") or "").strip()
         if phone_e164 and not _E164_RE.match(phone_e164):
@@ -561,7 +701,8 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
         reported_delay = max(0, int(body.get("reported_delay_min", 25)))
         stale_min = max(0, int(body.get("stale_min", 30)))
-        fare = max(0, int(body.get("ticket_fare_inr", 1350)))
+        raw_fare = body.get("ticket_fare_inr") if body.get("ticket_fare_inr") is not None else leg2_in.get("fare_inr", leg2_in.get("ticket_fare_inr", 1350))
+        fare = max(0, int(raw_fare or 1350))
         cutoff_in_min = int(body.get("refund_cutoff_in_min", 25))
         refund_amt = max(0, int(body.get("recoverable_refund_inr", int(fare * 0.8))))
         leg1_pf = int(body["leg1_platform"]) if body.get("leg1_platform") not in (None, "") else None
@@ -634,8 +775,7 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         train, _ = sync_train_with_catalog(train, now, live_cfg)
 
         sched_arr_dt = parse_iso(train["scheduled_arrival_iso"])
-        leg2_service_id = str(body.get("leg2_service_id") or ("12015" if leg2_type == "train" else "VOLVO-2330"))
-        leg2_service_name = body.get("leg2_service_name")
+        leg2_service_name = body.get("leg2_service_name") or leg2_in.get("service_name")
 
         if "leg2_dep_in_min" in body:
             leg2_dep_dt = now + timedelta(minutes=int(body["leg2_dep_in_min"]))
@@ -887,6 +1027,80 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             )
             return _resp(200, {"trip": sanitize_trip_for_client(trip), "dispatch_triggered": dispatched})
 
+        if method == "POST" and len(parts) == 3 and parts[2] == "evaluate":
+            offset = int(trip.get("sim_clock_offset_min", 0))
+            sim_now = datetime.now(IST) + timedelta(minutes=offset)
+            t = store.get_train(trip["train"]["train_no"], trip["train"]["run_date"])
+            train = dict(t["train"]) if t and "train" in t else dict(trip["train"])
+            if "delay_minutes" in body and body["delay_minutes"] not in (None, ""):
+                new_delay = max(0, int(body["delay_minutes"]))
+                train["reported_delay_min"] = new_delay
+                train["last_api_update_iso"] = sim_now.isoformat()
+                store.put_train(train)
+                trip["train"] = train
+                store.put_trip(trip)
+            ev = _hydrate_and_evaluate(trip, now=sim_now)
+            _maybe_dispatch(trip, ev, force=False, trigger="manual_evaluate")
+            trip["evaluation"] = ev
+            trip["physical_state"] = ev["physical_state"]
+            trip["current_action"] = ev["action"]
+            ui_ev = _evaluation_to_ui_fields(trip, ev)
+            return _resp(200, {"evaluation": {**ev, **ui_ev}, "trip": sanitize_trip_for_client(trip)})
+
+        if method == "GET" and len(parts) == 3 and parts[2] == "backups":
+            offset = int(trip.get("sim_clock_offset_min", 0))
+            sim_now = datetime.now(IST) + timedelta(minutes=offset)
+            ev = _hydrate_and_evaluate(trip, now=sim_now)
+            dest = trip["leg2"].get("destination_city") or "Destination"
+            formatted: list[dict[str, Any]] = []
+            for idx, b in enumerate(ev.get("viable_backups") or []):
+                dep_iso = b.get("departure_iso")
+                arr_iso = (parse_iso(dep_iso) + timedelta(hours=4, minutes=15)).isoformat() if dep_iso else None
+                sid = str(b.get("service_id") or f"bk-{idx+1}")
+                mode_b = str(b.get("mode") or "bus").lower()
+                safety = b.get("recommended_safety") or b.get("availability_tag") or f"Backup -> {dest}"
+                tag_label = "Safe After Delay" if safety == "SAFE_POST_P90" else ("Tight Transfer" if safety == "FEASIBLE_TIGHT" else str(safety).replace("_", " "))
+                formatted.append(
+                    {
+                        "id": sid,
+                        "type": "train" if mode_b == "train" else "bus",
+                        "operator": "Indian Railways" if mode_b == "train" else f"Volvo / AC Coach ({b.get('origin_hub') or trip['train'].get('interchange_station')})",
+                        "service": b.get("service_name") or sid,
+                        "departs": dep_iso,
+                        "arrives": arr_iso,
+                        "fare_inr": int(b.get("fare_inr") or 980),
+                        "seats": int(b.get("seats_left") or 6),
+                        "tag": tag_label,
+                        "miss_prob": b.get("miss_probability"),
+                        "transfer_note": b.get("transfer_from_interchange"),
+                        "ota_comparison": b.get("ota_comparison"),
+                    }
+                )
+            return _resp(200, {"trip_id": trip_id, "backups": formatted, "evaluation": {**ev, **_evaluation_to_ui_fields(trip, ev)}})
+
+        if method == "POST" and len(parts) == 3 and parts[2] == "share":
+            token = secrets.token_urlsafe(8)
+            expires_at = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+            host = _header(event, "host")
+            proto = _header(event, "x-forwarded-proto") or "https"
+            share_base = f"{proto}://{host}" if host else ""
+            record = {
+                "PK": f"SHARE#{token}",
+                "SK": "META",
+                "token": token,
+                "trip_id": trip_id,
+                "expires_at": expires_at,
+                "share_url": f"{share_base}/s/{token}" if share_base else f"/s/{token}",
+                "public_summary": {
+                    "train_no": trip["train"]["train_no"],
+                    "route": f"{trip['train']['boarding_station']} -> {trip['train']['interchange_station']}",
+                    "destination": trip["leg2"]["destination_city"],
+                },
+            }
+            if store.table:
+                store.table.put_item(Item=record)
+            return _resp(200, {k: v for k, v in record.items() if k not in ("PK", "SK")})
+
         if method == "POST" and len(parts) == 3 and parts[2] == "test-alert":
             offset = int(trip.get("sim_clock_offset_min", 0))
             ev = _hydrate_and_evaluate(trip, now=datetime.now(IST) + timedelta(minutes=offset))
@@ -909,6 +1123,44 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             trip["current_action"] = ev["action"]
             store.log_event("LIVE_SYNC", sync_meta)
             return _resp(200, {"trip": sanitize_trip_for_client(trip), "sync_meta": sync_meta})
+
+    if method == "GET" and path.startswith("/share/"):
+        token = path.split("/")[-1].strip()
+        if not token or not store.table:
+            return _resp(404, {"error": "Share link not found"})
+        item = store.table.get_item(Key={"PK": f"SHARE#{token}", "SK": "META"}).get("Item")
+        if not item:
+            return _resp(404, {"error": "Share link not found"})
+        exp = item.get("expires_at")
+        if exp and datetime.now(timezone.utc) > datetime.fromisoformat(str(exp)):
+            return _resp(410, {"error": "Share link expired"})
+        return _resp(200, {k: v for k, v in item.items() if k not in ("PK", "SK")})
+
+    if method == "POST" and path == "/alerts/wakeup-call":
+        trip_id = str(body.get("trip_id") or "")
+        trip = store.get_trip(trip_id) if trip_id else None
+        train_no = (trip or {}).get("train", {}).get("train_no", "12301")
+        dest = (trip or {}).get("leg2", {}).get("destination_city", "Chandigarh")
+        lang_code = str(body.get("lang") or "en")
+        cutoff = str(body.get("cutoff_iso") or "refund cutoff")
+        refundable = int(body.get("refundable_inr") or 1160)
+        lead_min = int(body.get("lead_minutes") or 30)
+        script = (
+            f"फोग मोड अलर्ट: ट्रेन {train_no} से {dest} कनेक्शन के लिए रिफंड कटऑफ {cutoff} पर है। ₹{refundable} बचाने के लिए अभी जांचें।"
+            if lang_code == "hi"
+            else f"Fog Mode alert: Train {train_no} to {dest} has a refund cutoff at {cutoff}. Check backup rides to protect ₹{refundable}."
+        )
+        return _resp(
+            200,
+            {
+                "ok": True,
+                "engine": "local-fallback",
+                "connect_status": "skipped-demo",
+                "script": script,
+                "audio_mp3_b64": None,
+                "lead_minutes": lead_min,
+            },
+        )
 
     if method == "POST" and path == "/subscribe":
         email = (body.get("email") or "").strip()

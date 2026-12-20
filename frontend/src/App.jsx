@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CloudFog } from 'lucide-react';
-import { api } from './api';
+import { api, normalizeEvaluation, normalizeTrip } from './api';
 import './screens/Dashboard.css';
 import ErrorBoundary from './components/ErrorBoundary';
 import LanguagePhoneScreen from './screens/LanguagePhoneScreen';
@@ -150,10 +150,17 @@ export default function App() {
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (Array.isArray(saved.trips) && saved.trips.length > 0) {
-        setTrips(saved.trips);
-        if (saved.selectedTripId) setSelectedTripId(saved.selectedTripId);
+        const normalized = saved.trips.map(normalizeTrip);
+        setTrips(normalized);
+        const nextId = saved.selectedTripId && normalized.some((tr) => tr.id === saved.selectedTripId)
+          ? saved.selectedTripId
+          : normalized[0].id;
+        setSelectedTripId(nextId);
+        const chosen = normalized.find((tr) => tr.id === nextId) || normalized[0];
+        setEv(chosen?.evaluation || saved.ev || DEFAULT_EV);
+      } else if (saved.ev) {
+        setEv(saved.ev);
       }
-      if (saved.ev) setEv(saved.ev);
     } catch {
       // Ignore malformed storage
     }
@@ -181,12 +188,15 @@ export default function App() {
       try {
         if (api?.listTrips) {
           const data = await api.listTrips();
-          const list = Array.isArray(data) ? data : data?.trips || [];
+          const rawList = Array.isArray(data) ? data : data?.trips || [];
+          const list = rawList.map(normalizeTrip);
           if (mounted && list.length > 0) {
             setTrips(list);
-            setSelectedTripId((prev) =>
-              list.some((tr) => tr.id === prev) ? prev : list[0].id
-            );
+            setSelectedTripId((prev) => {
+              const target = list.find((tr) => tr.id === prev) || list[0];
+              if (target?.evaluation) setEv(target.evaluation);
+              return target.id;
+            });
           }
         }
       } catch {
@@ -198,6 +208,22 @@ export default function App() {
       mounted = false;
     };
   }, []);
+
+  const handleSelectTrip = (nextId) => {
+    setSelectedTripId(nextId);
+    const chosen = trips.find((tr) => tr.id === nextId);
+    if (chosen) {
+      setEv(normalizeEvaluation(chosen.evaluation, chosen));
+    }
+  };
+
+  const handleUpdateEv = (nextEv) => {
+    const normalizedEv = normalizeEvaluation(nextEv, selectedTrip);
+    setEv(normalizedEv);
+    setTrips((prev) =>
+      prev.map((tr) => (tr.id === selectedTrip.id ? { ...tr, evaluation: normalizedEv } : tr))
+    );
+  };
 
   const handleSendOtp = async (cleanDigits) => {
     setBusy(true);
@@ -282,17 +308,28 @@ export default function App() {
           </div>
         </header>
 
-        <select
-          value={selectedTripId}
-          onChange={(e) => setSelectedTripId(e.target.value)}
-          className="fog-trip-select"
-        >
-          {trips.map((tr) => (
-            <option key={tr.id} value={tr.id}>
-              {tr.title}
-            </option>
-          ))}
-        </select>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <select
+            value={selectedTripId}
+            onChange={(e) => handleSelectTrip(e.target.value)}
+            className="fog-trip-select"
+            style={{ flex: 1 }}
+          >
+            {trips.map((tr) => (
+              <option key={tr.id} value={tr.id}>
+                {tr.title}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => setView('upload')}
+            className="fog-btn-blue"
+            style={{ whiteSpace: 'nowrap', height: 42, padding: '0 14px' }}
+          >
+            + {lang === 'hi' ? 'ट्रेन चुनें' : 'Add Train'}
+          </button>
+        </div>
 
         <nav className="fog-dash-nav">
           {VIEW_TABS.map((tab) => (
@@ -325,7 +362,7 @@ export default function App() {
               lang={lang}
               selectedTrip={selectedTrip}
               ev={ev || DEFAULT_EV}
-              setEv={setEv}
+              setEv={handleUpdateEv}
               fmtTime={fmtTime}
               onBack={() => setView('overview')}
               onGoBackups={() => setView('backups')}
@@ -347,8 +384,10 @@ export default function App() {
               onBack={() => setView('overview')}
               onTripCreated={(newTrip) => {
                 if (newTrip) {
-                  setTrips((prev) => [newTrip, ...prev]);
-                  setSelectedTripId(newTrip.id);
+                  const clean = normalizeTrip(newTrip);
+                  setTrips((prev) => [clean, ...prev.filter((tr) => tr.id !== clean.id)]);
+                  setSelectedTripId(clean.id);
+                  setEv(normalizeEvaluation(clean.evaluation, clean));
                 }
                 setView('overview');
                 showToast(lang === 'hi' ? 'नई यात्रा जोड़ी गई।' : 'New journey added.');

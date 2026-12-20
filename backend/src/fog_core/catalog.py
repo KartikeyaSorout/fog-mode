@@ -455,6 +455,7 @@ def search_stations(query: str, limit: int = 20) -> list[dict[str, Any]]:
 
 
 def search_trains(query: str, limit: int = 50) -> list[dict[str, Any]]:
+    limit = max(1, min(int(limit or 50), 500))
     q = (query or "").strip()
     db = get_db()
     extra_tr = _load_extra_index().get("extra_trains") or {}
@@ -478,6 +479,27 @@ def search_trains(query: str, limit: int = 50) -> list[dict[str, Any]]:
                 tr.pop("_hf_path", None)
                 out.append(tr)
                 seen.add(num)
+                if len(out) >= limit:
+                    return out
+        if len(out) < limit:
+            more_rows = db.execute("SELECT * FROM trains ORDER BY number LIMIT ?", (limit * 2,)).fetchall()
+            for r in more_rows:
+                d = dict(r)
+                num = d.get("number")
+                if not num or num in seen:
+                    continue
+                seen.add(num)
+                out.append(d)
+                if len(out) >= limit:
+                    return out
+        if len(out) < limit and extra_tr:
+            for num in sorted(extra_tr.keys()):
+                if num in seen:
+                    continue
+                tr = _extra_train_to_dict(num, extra_tr[num])
+                tr.pop("_hf_path", None)
+                seen.add(num)
+                out.append(tr)
                 if len(out) >= limit:
                     break
         return out

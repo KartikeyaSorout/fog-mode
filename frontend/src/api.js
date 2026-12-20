@@ -1,8 +1,124 @@
-const API_BASE =
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-  'http://localhost:8000';
+const envBase =
+  typeof import.meta !== 'undefined'
+    ? import.meta.env?.VITE_API_URL || import.meta.env?.VITE_API_BASE_URL || ''
+    : '';
+const sameOrigin =
+  typeof window !== 'undefined' &&
+  window.location?.origin &&
+  !window.location.hostname.includes('localhost') &&
+  !window.location.hostname.includes('127.0.0.1')
+    ? window.location.origin
+    : '';
+const API_BASE = (sameOrigin || envBase || 'http://localhost:8000').replace(/\/$/, '');
 
-const DEFAULT_TIMEOUT_MS = 10000;
+const SESSION_KEY = 'fog_mode_session_v1';
+const DEFAULT_TIMEOUT_MS = 12000;
+
+export function getSessionId() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 'web-public';
+    let sid = window.localStorage.getItem(SESSION_KEY);
+    if (!sid) {
+      sid = `fog_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+      window.localStorage.setItem(SESSION_KEY, sid);
+    }
+    return sid;
+  } catch {
+    return 'web-public';
+  }
+}
+
+export function normalizeEvaluation(rawEv, trip = {}) {
+  const ev = rawEv && typeof rawEv === 'object' ? rawEv : {};
+  const train = trip.train || {};
+  const leg2 = trip.leg2 || {};
+  const expectedIso = ev.expected_arrival_iso || ev.eta_p50_iso || train.scheduled_arrival_iso;
+  const schedMs = train.scheduled_arrival_iso ? Date.parse(train.scheduled_arrival_iso) : NaN;
+  const expMs = expectedIso ? Date.parse(expectedIso) : NaN;
+  const leg2DepIso = leg2.departure_iso || leg2.scheduled_dep_iso;
+  const depMs = leg2DepIso ? Date.parse(leg2DepIso) : NaN;
+
+  const delayMinutes =
+    ev.delay_minutes !== undefined && ev.delay_minutes !== null
+      ? Number(ev.delay_minutes)
+      : train.reported_delay_min !== undefined
+        ? Number(train.reported_delay_min)
+        : !Number.isNaN(schedMs) && !Number.isNaN(expMs)
+          ? Math.max(0, Math.round((expMs - schedMs) / 60000))
+          : 25;
+
+  const bufferMinutes =
+    ev.buffer_minutes !== undefined && ev.buffer_minutes !== null
+      ? Number(ev.buffer_minutes)
+      : ev.p50_buffer_min !== undefined && ev.p50_buffer_min !== null
+        ? Math.round(Number(ev.p50_buffer_min))
+        : !Number.isNaN(depMs) && !Number.isNaN(expMs)
+          ? Math.round((depMs - expMs) / 60000)
+          : 60;
+
+  const riskPct =
+    ev.risk_pct !== undefined && ev.risk_pct !== null
+      ? Number(ev.risk_pct)
+      : ev.miss_probability !== undefined && ev.miss_probability !== null
+        ? Math.max(0, Math.min(99, Math.round(Number(ev.miss_probability) * 100)))
+        : bufferMinutes < 0
+          ? 98
+          : bufferMinutes < 35
+            ? 78
+            : bufferMinutes < 75
+              ? 35
+              : 10;
+
+  let riskLevel = ev.risk_level;
+  if (!riskLevel) {
+    const state = String(ev.physical_state || '').toUpperCase();
+    if (bufferMinutes < 0 || state === 'BROKEN') riskLevel = bufferMinutes < 0 ? 'MISSED' : 'HIGH';
+    else if (state === 'AT_RISK' || riskPct >= 65 || bufferMinutes < 35) riskLevel = 'HIGH';
+    else if (state === 'TIGHT' || riskPct >= 25 || bufferMinutes < 75) riskLevel = 'TIGHT';
+    else riskLevel = 'LOW';
+  }
+
+  const fallbackCutoff = !Number.isNaN(depMs)
+    ? new Date(depMs - 30 * 60000).toISOString()
+    : undefined;
+
+  return {
+    ...ev,
+    expected_arrival_iso: expectedIso,
+    delay_minutes: delayMinutes,
+    buffer_minutes: bufferMinutes,
+    risk_level: riskLevel,
+    risk_pct: riskPct,
+    refund_cutoff_iso: ev.refund_cutoff_iso || ev.next_cutoff_iso || fallbackCutoff,
+    refundable_inr: Number(
+      ev.refundable_inr ?? ev.next_cutoff_refund_inr ?? leg2.fare_inr ?? leg2.ticket_fare_inr ?? 1160
+    ),
+  };
+}
+
+export function normalizeTrip(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  const id = raw.id || raw.trip_id || `trip-${Date.now()}`;
+  const train = raw.train || {};
+  const leg2Raw = raw.leg2 || {};
+  const leg2 = {
+    ...leg2Raw,
+    departure_iso: leg2Raw.departure_iso || leg2Raw.scheduled_dep_iso,
+    fare_inr: Number(leg2Raw.fare_inr ?? leg2Raw.ticket_fare_inr ?? 1160),
+  };
+  const base = {
+    ...raw,
+    id,
+    trip_id: raw.trip_id || id,
+    title:
+      raw.title ||
+      `${train.train_no || 'Train'} (${train.boarding_station || 'ORIG'} → ${train.interchange_station || 'NDLS'}) → ${leg2.service_id || 'Leg 2'} (${leg2.destination_city || 'Dest'})`,
+    train,
+    leg2,
+  };
+  base.evaluation = normalizeEvaluation(raw.evaluation, base);
+  return base;
+}
 
 async function request(
   path,
@@ -13,7 +129,10 @@ async function request(
 
   const init = {
     method,
-    headers: { ...headers },
+    headers: {
+      'X-Fog-Session': getSessionId(),
+      ...headers,
+    },
     signal: controller.signal,
   };
 
@@ -63,14 +182,82 @@ export async function sendOtp(phone) {
 }
 
 export async function listTrips() {
-  return request('/trips');
+  const data = await request('/trips');
+  if (Array.isArray(data)) return data.map(normalizeTrip);
+  return {
+    ...data,
+    trips: (data?.trips || []).map(normalizeTrip),
+  };
 }
 
 export async function createTrip(tripPayload) {
-  return request('/trips', {
+  const data = await request('/trips', {
     method: 'POST',
     body: tripPayload,
   });
+  if (data?.trip) {
+    return { ...data, trip: normalizeTrip(data.trip) };
+  }
+  return normalizeTrip(data);
+}
+
+export async function searchTrains(query = '', limit = 120) {
+  const params = new URLSearchParams({ q: String(query || ''), limit: String(limit) });
+  return request(`/catalog/trains?${params.toString()}`);
+}
+
+export async function searchStations(query = '', limit = 60) {
+  const params = new URLSearchParams({ q: String(query || ''), limit: String(limit) });
+  return request(`/catalog/stations?${params.toString()}`);
+}
+
+export async function getTrainStops(trainNo) {
+  return request(`/catalog/trains/${encodeURIComponent(String(trainNo || '').trim())}`);
+}
+
+export async function getConnections({ from_station, to_station = '', after_hhmm = '' } = {}) {
+  const params = new URLSearchParams({
+    from_station: String(from_station || 'NDLS').trim().toUpperCase(),
+    to_station: String(to_station || '').trim().toUpperCase(),
+  });
+  if (after_hhmm) params.set('after_hhmm', String(after_hhmm));
+  return request(`/catalog/connections?${params.toString()}`);
+}
+
+export async function compareFares({
+  from_station,
+  to_station,
+  to_city,
+  mode = 'train',
+  travel_class = '3A',
+  after_hhmm = '',
+} = {}) {
+  const params = new URLSearchParams({
+    from_station: String(from_station || 'NDLS').toUpperCase(),
+    to_station: String(to_station || '').toUpperCase(),
+    to_city: String(to_city || ''),
+    mode: String(mode || 'train'),
+    travel_class: String(travel_class || '3A'),
+  });
+  if (after_hhmm) params.set('after_hhmm', String(after_hhmm));
+  return request(`/compare/fares?${params.toString()}`);
+}
+
+export async function simulateTrip(tripId, mutation, extra = {}) {
+  const id = encodeURIComponent(tripId || 'trip-12301');
+  const data = await request(`/trips/${id}/simulate`, {
+    method: 'POST',
+    body: { mutation, ...extra },
+  });
+  if (data?.trip) return { ...data, trip: normalizeTrip(data.trip) };
+  return data;
+}
+
+export async function syncTripNow(tripId) {
+  const id = encodeURIComponent(tripId || 'trip-12301');
+  const data = await request(`/trips/${id}/sync-now`, { method: 'POST', body: {} });
+  if (data?.trip) return { ...data, trip: normalizeTrip(data.trip) };
+  return data;
 }
 
 export async function evaluateTrip(tripId, delayMinutes) {
@@ -129,6 +316,9 @@ export async function triggerWakeupCall(payload) {
 
 export const api = {
   baseUrl: API_BASE,
+  getSessionId,
+  normalizeTrip,
+  normalizeEvaluation,
   healthCheck,
   sendOtp,
   listTrips,
@@ -139,6 +329,13 @@ export const api = {
   createShareLink,
   getShareLink,
   triggerWakeupCall,
+  searchTrains,
+  searchStations,
+  getTrainStops,
+  getConnections,
+  compareFares,
+  simulateTrip,
+  syncTripNow,
 };
 
 export default api;
