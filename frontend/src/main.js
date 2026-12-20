@@ -5,7 +5,7 @@ import { initWinterScene } from './scene3d.js';
 const SCENARIOS = [
   { id: 'silent_fog_trap', label: 'Fog Blackout', fogDensity: 0.032 },
   { id: 'dont_panic_recover', label: 'False Alarm Wait', fogDensity: 0.017 },
-  { id: 'backup_sellout_amber', label: 'Seat Sellout', fogDensity: 0.025 },
+  { id: 'burn_rate_cliff', label: 'Seat Sellout', fogDensity: 0.025 },
   { id: 'preboard_tdr_rescue', label: '>3h Origin Refund', fogDensity: 0.029 },
 ];
 
@@ -53,8 +53,19 @@ const appState = {
   fareCompareCache: null,
   modal: null, // null | 'add_trip' | 'alert' | 'share'
   catalogTotal: 17816,
+  allTrains: [],
   trainResults: [],
+  trainRenderLimit: 80,
   selectedTrainStops: [],
+  draftFileName: '',
+  draftTrainQuery: '12417 Prayagraj SF Express',
+  draftTrainNo: '12417',
+  draftFrom: 'PRYJ',
+  draftTo: 'NDLS',
+  draftLeg2Type: 'bus',
+  draftServiceId: 'VOLVO-2330',
+  draftDestCity: 'Chandigarh',
+  draftFare: '1160',
   toastTimer: null,
   sceneCtrl: null,
   arcTrainLoopId: 0,
@@ -287,103 +298,153 @@ function startArcTrainAnimation(trip) {
   appState.arcTrainLoopId = requestAnimationFrame(tick);
 }
 
+function renderStopsFieldsHtml() {
+  const stops = appState.selectedTrainStops || [];
+  const firstCode = stops[0]?.station_code || appState.draftFrom || 'PRYJ';
+  const lastCode = stops[stops.length - 1]?.station_code || appState.draftTo || 'NDLS';
+  return `
+    <div>
+      <label class="field-label" for="boarding-input">From (Boarding Station)</label>
+      ${
+        stops.length >= 2
+          ? `<select id="boarding-input" class="field-control">
+              ${stops
+                .map(
+                  (s) =>
+                    `<option value="${esc(s.station_code)}" ${s.station_code === (appState.draftFrom || firstCode) ? 'selected' : ''}>${esc(s.station_code)} — ${esc(s.station_name)}</option>`
+                )
+                .join('')}
+            </select>`
+          : `<input id="boarding-input" class="field-control" value="${esc(appState.draftFrom || firstCode)}" placeholder="e.g. PRYJ" />`
+      }
+    </div>
+    <div>
+      <label class="field-label" for="interchange-input">To (Interchange Hub)</label>
+      ${
+        stops.length >= 2
+          ? `<select id="interchange-input" class="field-control">
+              ${stops
+                .map(
+                  (s) =>
+                    `<option value="${esc(s.station_code)}" ${s.station_code === (appState.draftTo || lastCode) ? 'selected' : ''}>${esc(s.station_code)} — ${esc(s.station_name)}</option>`
+                )
+                .join('')}
+            </select>`
+          : `<input id="interchange-input" class="field-control" value="${esc(appState.draftTo || lastCode)}" placeholder="e.g. NDLS" />`
+      }
+    </div>
+  `;
+}
+
 function renderModal() {
   if (!appState.modal) return '';
   const trip = getSelectedTrip();
 
   if (appState.modal === 'add_trip') {
     const stops = appState.selectedTrainStops || [];
-    const firstCode = stops[0]?.station_code || 'HWH';
-    const lastCode = stops[stops.length - 1]?.station_code || 'NDLS';
     return `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-card" role="dialog" aria-modal="true">
           <div class="modal-head">
             <div>
-              <h3>Track Any Train Connection</h3>
-              <span class="badge-pill badge-blue">${appState.catalogTotal.toLocaleString('en-IN')}+ Indian Railways Trains</span>
+              <h3>Check &amp; Track Any Train Connection</h3>
+              <div style="display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap;">
+                <span class="badge-pill badge-blue">${appState.catalogTotal.toLocaleString('en-IN')}+ Indian Railways Trains</span>
+                <span class="badge-pill badge-green" id="stops-status-pill">${
+                  stops.length >= 2
+                    ? `Train ${esc(appState.draftTrainNo)} &bull; ${stops.length} halts loaded`
+                    : `Ready for train ${esc(appState.draftTrainNo)}`
+                }</span>
+              </div>
             </div>
             <button type="button" class="btn-frosted" id="btn-close-modal">Close</button>
           </div>
 
-          <div style="margin-bottom: 12px; padding: 11px 14px; border-radius: 13px; background: #eff6ff; border: 1px dashed #93c5fd;">
-            <label class="field-label" style="color: #1d4ed8; margin-bottom: 4px;">Optional: Quick Fill from Ticket Screenshot</label>
-            <input type="file" id="ticket-upload-input" accept="image/*" style="font-size: 12.5px;" />
-            <div id="ocr-hint" style="font-size: 11.5px; color: #1e40af; margin-top: 4px;"></div>
-          </div>
-
-          <form id="add-trip-form" style="display: flex; flex-direction: column; gap: 12px;">
-            <div>
-              <label class="field-label" for="train-search-input">Leg 1 Train (Type any train number or name)</label>
-              <input
-                id="train-search-input"
-                class="field-control"
-                placeholder="e.g. 12417, 22436, 12985, Vande Bharat, Rajdhani..."
-                value="${esc(appState.draftTrainQuery ?? '12417 Prayagraj SF Express')}"
-                autocomplete="off"
-              />
-              <div id="train-dropdown-wrap" class="train-dropdown" style="display: ${appState.showDropdown ? 'block' : 'none'};"></div>
-            </div>
-
-            <div class="form-grid-2">
-              <div>
-                <label class="field-label" for="boarding-input">From (Boarding Station)</label>
-                ${
-                  stops.length >= 2
-                    ? `<select id="boarding-input" class="field-control">
-                        ${stops
-                          .map(
-                            (s) =>
-                              `<option value="${esc(s.station_code)}" ${s.station_code === (appState.draftFrom || firstCode) ? 'selected' : ''}>${esc(s.station_code)} — ${esc(s.station_name)}</option>`
-                          )
-                          .join('')}
-                      </select>`
-                    : `<input id="boarding-input" class="field-control" value="${esc(appState.draftFrom || firstCode)}" placeholder="e.g. PRYJ" />`
-                }
+          <label class="upload-dropzone" for="ticket-upload-input">
+            <div class="upload-dropzone-left">
+              <div class="upload-icon-tile" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
               </div>
-              <div>
-                <label class="field-label" for="interchange-input">To (Interchange Hub)</label>
-                ${
-                  stops.length >= 2
-                    ? `<select id="interchange-input" class="field-control">
-                        ${stops
-                          .map(
-                            (s) =>
-                              `<option value="${esc(s.station_code)}" ${s.station_code === (appState.draftTo || lastCode) ? 'selected' : ''}>${esc(s.station_code)} — ${esc(s.station_name)}</option>`
-                          )
-                          .join('')}
-                      </select>`
-                    : `<input id="interchange-input" class="field-control" value="${esc(appState.draftTo || lastCode)}" placeholder="e.g. NDLS" />`
-                }
+              <div style="min-width:0;">
+                <div class="upload-dropzone-title">${
+                  appState.draftFileName ? esc(appState.draftFileName) : 'Upload IRCTC or Bus Ticket Screenshot'
+                }</div>
+                <div class="upload-dropzone-sub" id="ocr-hint">Optional auto-fill for train number, route &amp; fare (PNG, JPG)</div>
               </div>
             </div>
+            <span class="upload-browse-pill">Browse File</span>
+            <input type="file" id="ticket-upload-input" accept="image/*" />
+          </label>
 
-            <div class="form-grid-2">
-              <div>
-                <label class="field-label" for="leg2-type-input">Next Ride Mode</label>
-                <select id="leg2-type-input" class="field-control">
-                  <option value="bus" ${appState.draftLeg2Type === 'bus' ? 'selected' : ''}>Overnight Bus / Volvo</option>
-                  <option value="train" ${appState.draftLeg2Type === 'train' ? 'selected' : ''}>Connecting Train</option>
-                </select>
+          <form id="add-trip-form" style="display: flex; flex-direction: column; gap: 14px;">
+            <div class="modal-section">
+              <div class="modal-section-title">
+                <span>1. Leg 1 &bull; Search Any Train in India</span>
+                <span id="train-count-caption" style="color: var(--ink-soft); font-weight: 600; text-transform: none; letter-spacing: 0;">${
+                  appState.allTrains.length
+                    ? `${appState.allTrains.length.toLocaleString('en-IN')} trains indexed`
+                    : 'Loading full directory...'
+                }</span>
               </div>
+
               <div>
-                <label class="field-label" for="leg2-service-input">Leg 2 Train No or Bus Name</label>
-                <input id="leg2-service-input" class="field-control" value="${esc(appState.draftServiceId ?? 'VOLVO-2330')}" placeholder="e.g. 12015 or VOLVO-2330" />
+                <label class="field-label" for="train-search-input">Type train number or name (instant results)</label>
+                <div class="search-input-wrap">
+                  <svg class="search-input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  </svg>
+                  <input
+                    id="train-search-input"
+                    class="field-control"
+                    placeholder="Type e.g. 12417, 22436, 12951, Vande Bharat, Rajdhani..."
+                    value="${esc(appState.draftTrainQuery ?? '')}"
+                    autocomplete="off"
+                  />
+                </div>
+                <div id="train-dropdown-wrap" class="train-dropdown"></div>
+              </div>
+
+              <div class="form-grid-2" id="stops-fields-wrap" style="margin-top: 12px;">
+                ${renderStopsFieldsHtml()}
               </div>
             </div>
 
-            <div class="form-grid-2">
-              <div>
-                <label class="field-label" for="dest-city-input">Final Destination City</label>
-                <input id="dest-city-input" class="field-control" value="${esc(appState.draftDestCity ?? 'Chandigarh')}" placeholder="e.g. Chandigarh, Jaipur" />
+            <div class="modal-section">
+              <div class="modal-section-title">
+                <span>2. Leg 2 &bull; Connecting Train or Bus</span>
               </div>
-              <div>
-                <label class="field-label" for="fare-input">Leg 2 Fare (Rs.)</label>
-                <input id="fare-input" type="number" class="field-control" value="${esc(appState.draftFare ?? '1160')}" />
+
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="leg2-type-input">Next Ride Mode</label>
+                  <select id="leg2-type-input" class="field-control">
+                    <option value="bus" ${appState.draftLeg2Type === 'bus' ? 'selected' : ''}>Overnight Bus / Volvo</option>
+                    <option value="train" ${appState.draftLeg2Type === 'train' ? 'selected' : ''}>Connecting Train</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="leg2-service-input">Leg 2 Train No or Bus Name</label>
+                  <input id="leg2-service-input" class="field-control" value="${esc(appState.draftServiceId ?? 'VOLVO-2330')}" placeholder="e.g. 12015 or VOLVO-2330" />
+                </div>
+              </div>
+
+              <div class="form-grid-2" style="margin-top: 10px;">
+                <div>
+                  <label class="field-label" for="dest-city-input">Final Destination City</label>
+                  <input id="dest-city-input" class="field-control" value="${esc(appState.draftDestCity ?? 'Chandigarh')}" placeholder="e.g. Chandigarh, Jaipur" />
+                </div>
+                <div>
+                  <label class="field-label" for="fare-input">Leg 2 Fare (Rs.)</label>
+                  <input id="fare-input" type="number" class="field-control" value="${esc(appState.draftFare ?? '1160')}" />
+                </div>
               </div>
             </div>
 
-            <button type="submit" id="btn-submit-trip" class="btn-primary" style="width: 100%; padding: 12px;">
+            <button type="submit" id="btn-submit-trip" class="btn-primary" style="width: 100%; padding: 13px; font-size: 14px;">
               Save &amp; Start Live Fog Watch
             </button>
           </form>
@@ -767,47 +828,104 @@ function render() {
   startArcTrainAnimation(trip);
 }
 
+function computeFilteredTrains(query) {
+  const source = appState.allTrains.length
+    ? appState.allTrains
+    : (appState.trainResults || []).map((t) => [
+        String(t.number || ''),
+        String(t.name || ''),
+        String(t.from_code || ''),
+        String(t.to_code || ''),
+      ]);
+
+  const raw = String(query || '').trim();
+  if (!raw) return source;
+  const q = raw.toLowerCase();
+  const tokens = q.split(/\s+/).filter(Boolean);
+
+  const exact = [];
+  const numPrefix = [];
+  const others = [];
+
+  for (let i = 0; i < source.length; i++) {
+    const row = source[i];
+    const num = String(row[0] || '').toLowerCase();
+    const nm = String(row[1] || '').toLowerCase();
+    const fc = String(row[2] || '').toLowerCase();
+    const tc = String(row[3] || '').toLowerCase();
+
+    if (num === q) {
+      exact.push(row);
+    } else if (num.startsWith(q)) {
+      numPrefix.push(row);
+    } else {
+      const hay = `${num} ${nm} ${fc} ${tc}`;
+      if (hay.includes(q) || (tokens.length > 1 && tokens.every((tok) => hay.includes(tok)))) {
+        others.push(row);
+      }
+    }
+  }
+  return [...exact, ...numPrefix, ...others];
+}
+
 function renderTrainDropdownItems() {
   const wrap = document.getElementById('train-dropdown-wrap');
   if (!wrap) return;
-  const rows = appState.trainResults || [];
-  if (!rows.length) {
-    wrap.style.display = 'none';
-    return;
-  }
-  wrap.style.display = appState.showDropdown ? 'block' : 'none';
-  wrap.innerHTML =
-    `<div style="padding: 6px 10px; font-size: 11px; color: #64748b; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between;">
-      <span>Showing ${rows.length} matching trains (${appState.catalogTotal.toLocaleString('en-IN')}+ total)</span>
-      <button type="button" id="btn-hide-dropdown" style="border:none; background:transparent; color:#2563eb; font-weight:700; cursor:pointer;">Done</button>
-    </div>` +
-    rows
-      .map(
-        (tr) => `
-        <button type="button" class="train-option-btn" data-pick-train="${esc(tr.number)}">
-          <span style="font-size: 13px; font-weight: 700; color: #0f172a;">${esc(tr.number)} &bull; ${esc(tr.name)}</span>
-          <span style="font-size: 11.5px; color: #475569;">${esc(tr.from_code)} &rarr; ${esc(tr.to_code)}</span>
-        </button>
-      `
-      )
-      .join('');
+  const query = document.getElementById('train-search-input')?.value ?? appState.draftTrainQuery ?? '';
+  const allMatches = computeFilteredTrains(query);
+  const limit = appState.trainRenderLimit || 80;
+  const visible = allMatches.slice(0, limit);
+  const hasMore = allMatches.length > visible.length;
 
-  document.getElementById('btn-hide-dropdown')?.addEventListener('click', () => {
-    appState.showDropdown = false;
-    wrap.style.display = 'none';
+  wrap.style.display = 'block';
+  wrap.innerHTML =
+    `<div class="train-dropdown-head">
+      <span>Showing ${visible.length.toLocaleString('en-IN')} of ${allMatches.length.toLocaleString('en-IN')} trains${query ? ` matching "${esc(query)}"` : ' (all catalog trains)'}</span>
+      <span style="color:#2563eb;">Scroll for more</span>
+    </div>` +
+    (visible.length === 0
+      ? `<div style="padding: 12px; font-size: 12.5px; color: #475569;">No exact catalog match for "${esc(query)}" — you can still enter custom train number &amp; stations below.</div>`
+      : visible
+          .map(
+            (row) => `
+          <button type="button" class="train-option-btn ${row[0] === appState.draftTrainNo ? 'selected' : ''}" data-pick-train="${esc(row[0])}">
+            <span style="font-size: 13px; font-weight: 700; color: #0f172a; display:flex; align-items:center;">
+              <span class="train-num-chip">${esc(row[0])}</span>
+              <span>${esc(row[1])}</span>
+            </span>
+            <span style="font-size: 11.5px; color: #475569; white-space:nowrap;">${esc(row[2] || 'ORIG')} &rarr; ${esc(row[3] || 'DEST')}</span>
+          </button>
+        `
+          )
+          .join('')) +
+    (hasMore
+      ? `<button type="button" id="btn-load-more-trains" style="width:100%; padding:10px; border:none; background:#f8fafc; color:#2563eb; font-weight:700; font-size:12.5px; cursor:pointer;">Load next 150 trains (${(allMatches.length - visible.length).toLocaleString('en-IN')} remaining)</button>`
+      : '');
+
+  wrap.onscroll = () => {
+    if (hasMore && wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 40) {
+      appState.trainRenderLimit = (appState.trainRenderLimit || 80) + 150;
+      renderTrainDropdownItems();
+    }
+  };
+
+  document.getElementById('btn-load-more-trains')?.addEventListener('click', () => {
+    appState.trainRenderLimit = (appState.trainRenderLimit || 80) + 150;
+    renderTrainDropdownItems();
   });
 
   wrap.querySelectorAll('[data-pick-train]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const num = btn.getAttribute('data-pick-train');
-      const found = (appState.trainResults || []).find((x) => String(x.number) === String(num));
+      const found = allMatches.find((r) => String(r[0]) === String(num));
       appState.draftTrainNo = num;
-      appState.draftTrainQuery = found ? `${found.number} ${found.name}` : num;
-      appState.showDropdown = false;
-      if (found?.from_code) appState.draftFrom = found.from_code;
-      if (found?.to_code) appState.draftTo = found.to_code;
+      appState.draftTrainQuery = found ? `${found[0]} ${found[1]}` : num;
+      if (found?.[2]) appState.draftFrom = found[2];
+      if (found?.[3]) appState.draftTo = found[3];
+      const inp = document.getElementById('train-search-input');
+      if (inp) inp.value = appState.draftTrainQuery;
+      renderTrainDropdownItems();
       await fetchStopsForDraftTrain(num);
-      render();
     });
   });
 }
@@ -830,6 +948,15 @@ async function fetchStopsForDraftTrain(trainNo) {
   } catch {
     appState.selectedTrainStops = [];
   }
+  const stopsWrap = document.getElementById('stops-fields-wrap');
+  if (stopsWrap) stopsWrap.innerHTML = renderStopsFieldsHtml();
+  const pill = document.getElementById('stops-status-pill');
+  if (pill) {
+    pill.textContent =
+      appState.selectedTrainStops.length >= 2
+        ? `Train ${clean} • ${appState.selectedTrainStops.length} halts loaded`
+        : `Custom / Express ${clean}`;
+  }
 }
 
 function bindDomEvents() {
@@ -847,8 +974,8 @@ function bindDomEvents() {
         updateSceneFromTrip(created);
         render();
         loadBackupsForSelectedTrip();
-      } catch {
-        showToast('Could not load scenario from server.');
+      } catch (err) {
+        showToast(err?.message ? `Scenario error: ${err.message}` : 'Could not load scenario from server.');
       } finally {
         btn.disabled = false;
       }
@@ -965,19 +1092,30 @@ function bindDomEvents() {
   // Open + Check My Trip modal
   document.getElementById('btn-open-add-trip')?.addEventListener('click', async () => {
     appState.modal = 'add_trip';
-    appState.showDropdown = false;
+    appState.trainRenderLimit = 80;
     if (!appState.draftTrainNo) appState.draftTrainNo = '12417';
     render();
     try {
-      const [catRes] = await Promise.all([
-        api.searchTrains('', 120),
-        fetchStopsForDraftTrain(appState.draftTrainNo),
-      ]);
-      if (Array.isArray(catRes?.trains)) appState.trainResults = catRes.trains;
-      if (catRes?.catalog?.trains) appState.catalogTotal = Number(catRes.catalog.trains);
-      render();
+      if (!appState.allTrains.length) {
+        const idxRes = await api.getAllTrainsIndex();
+        if (Array.isArray(idxRes?.trains)) {
+          appState.allTrains = idxRes.trains;
+          appState.catalogTotal = Number(idxRes.count || idxRes.trains.length);
+          const cap = document.getElementById('train-count-caption');
+          if (cap) cap.textContent = `${appState.catalogTotal.toLocaleString('en-IN')} trains indexed`;
+          renderTrainDropdownItems();
+        }
+      }
+      await fetchStopsForDraftTrain(appState.draftTrainNo);
     } catch {
-      // Keep default draft state
+      // Fallback to searchTrains if full index fetch failed
+      try {
+        const catRes = await api.searchTrains('', 300);
+        if (Array.isArray(catRes?.trains)) appState.trainResults = catRes.trains;
+        renderTrainDropdownItems();
+      } catch {
+        // Keep editable draft state
+      }
     }
   });
 
@@ -993,43 +1131,44 @@ function bindDomEvents() {
     }
   });
 
-  // Train search input inside Check My Trip modal
+  // Instant train search input inside Check My Trip modal (never blows focus!)
   const trainInput = document.getElementById('train-search-input');
   if (trainInput) {
-    trainInput.addEventListener('focus', () => {
-      appState.showDropdown = true;
-      renderTrainDropdownItems();
-    });
+    renderTrainDropdownItems();
     trainInput.addEventListener('input', (e) => {
       const val = e.target.value;
       appState.draftTrainQuery = val;
-      appState.showDropdown = true;
+      appState.trainRenderLimit = 80;
+      // Show matching options instantly (0ms) from indexed 17.8k trains
+      renderTrainDropdownItems();
+
       const m = val.match(/\b(\d{4,5})\b/);
       if (m) {
         appState.draftTrainNo = m[1];
-      }
-      clearTimeout(trainSearchDebounce);
-      trainSearchDebounce = setTimeout(async () => {
-        try {
-          const res = await api.searchTrains(val.trim(), 120);
-          if (Array.isArray(res?.trains)) appState.trainResults = res.trains;
-          if (res?.catalog?.trains) appState.catalogTotal = Number(res.catalog.trains);
-          renderTrainDropdownItems();
-          if (m) {
-            await fetchStopsForDraftTrain(m[1]);
+        clearTimeout(trainSearchDebounce);
+        trainSearchDebounce = setTimeout(() => {
+          fetchStopsForDraftTrain(m[1]);
+        }, 180);
+      } else if (!appState.allTrains.length) {
+        clearTimeout(trainSearchDebounce);
+        trainSearchDebounce = setTimeout(async () => {
+          try {
+            const res = await api.searchTrains(val.trim(), 200);
+            if (Array.isArray(res?.trains)) appState.trainResults = res.trains;
+            renderTrainDropdownItems();
+          } catch {
+            // Ignore search errors
           }
-        } catch {
-          // Ignore search failures
-        }
-      }, 170);
+        }, 180);
+      }
     });
-    if (appState.showDropdown) renderTrainDropdownItems();
   }
 
   // OCR ticket screenshot input inside modal
   document.getElementById('ticket-upload-input')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    appState.draftFileName = file.name;
     const hint = document.getElementById('ocr-hint');
     if (hint) hint.textContent = 'Reading ticket file...';
     try {
@@ -1050,7 +1189,8 @@ function bindDomEvents() {
       render();
       showToast('Ticket details extracted.');
     } catch {
-      if (hint) hint.textContent = 'Could not read image; fill train & stations below.';
+      render();
+      showToast('Could not auto-read image; pick train below.');
     }
   });
 
@@ -1163,6 +1303,20 @@ async function bootstrap() {
     appState.sceneCtrl = ctrl;
     updateSceneFromTrip(getSelectedTrip());
   });
+
+  // Preload full 17,816-train directory in parallel so typing in Check My Trip is instant
+  api
+    .getAllTrainsIndex()
+    .then((idxRes) => {
+      if (Array.isArray(idxRes?.trains)) {
+        appState.allTrains = idxRes.trains;
+        appState.catalogTotal = Number(idxRes.count || idxRes.trains.length);
+        const cap = document.getElementById('train-count-caption');
+        if (cap) cap.textContent = `${appState.catalogTotal.toLocaleString('en-IN')} trains indexed`;
+        if (appState.modal === 'add_trip') renderTrainDropdownItems();
+      }
+    })
+    .catch(() => {});
 
   try {
     const res = await api.listTrips();

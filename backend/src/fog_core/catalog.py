@@ -336,6 +336,47 @@ def get_catalog_stats() -> dict[str, Any]:
     }
 
 
+_COMPACT_INDEX_CACHE: list[list[str]] | None = None
+
+
+def get_all_trains_compact() -> list[list[str]]:
+    """Return every train across SQLite + starter + extra index as [number, name, from_code, to_code]."""
+    global _COMPACT_INDEX_CACHE
+    if _COMPACT_INDEX_CACHE is not None:
+        return _COMPACT_INDEX_CACHE
+    db = get_db()
+    extra_tr = _load_extra_index().get("extra_trains") or {}
+    by_num: dict[str, list[str]] = {}
+    for num, tr in _STARTER_TRAINS_MAP.items():
+        by_num[num] = [
+            num,
+            str(tr.get("name") or f"Train {num}"),
+            str(tr.get("from_code") or ""),
+            str(tr.get("to_code") or ""),
+        ]
+    for r in db.execute("SELECT number, name, from_code, to_code FROM trains").fetchall():
+        num = str(r["number"] or "").strip()
+        if not num or num in by_num:
+            continue
+        by_num[num] = [
+            num,
+            str(r["name"] or f"Train {num}"),
+            str(r["from_code"] or ""),
+            str(r["to_code"] or ""),
+        ]
+    for num, arr in extra_tr.items():
+        if num in by_num:
+            continue
+        by_num[num] = [
+            str(num),
+            str(arr[0] or f"Train {num}"),
+            str(arr[2] or ""),
+            str(arr[4] or ""),
+        ]
+    _COMPACT_INDEX_CACHE = [by_num[k] for k in sorted(by_num.keys())]
+    return _COMPACT_INDEX_CACHE
+
+
 def infer_station_profile(station_code: str) -> dict[str, Any]:
     """Infer platform count and FOB transfer ranges for ANY station using curated overrides + stop density."""
     code = (station_code or "").strip().upper()

@@ -14,6 +14,7 @@ from fog_core.catalog import (
     build_train_telemetry_from_catalog,
     find_connecting_trains,
     find_connecting_trains_multi_hub,
+    get_all_trains_compact,
     get_bus_hubs_for_station,
     get_catalog_stats,
     get_station,
@@ -402,6 +403,8 @@ def _serve_spa_asset(path: str) -> dict[str, Any]:
             if key.endswith(".wasm")
             else "image/svg+xml"
             if key.endswith(".svg")
+            else "image/jpeg"
+            if key.endswith((".jpg", ".jpeg"))
             else "image/png"
             if key.endswith(".png")
             else "application/octet-stream"
@@ -491,6 +494,20 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         except (TypeError, ValueError):
             st_lim = 60
         return _resp(200, {"stations": search_stations(q, limit=st_lim)})
+
+    if method == "GET" and path == "/catalog/index":
+        rows = get_all_trains_compact()
+        return {
+            "statusCode": 200,
+            "headers": {
+                "Content-Type": "application/json",
+                "Cache-Control": "public, max-age=3600",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Fog-Session,X-Admin-Key",
+                "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+            },
+            "body": json.dumps({"count": len(rows), "trains": rows}, separators=(",", ":")),
+        }
 
     if method == "GET" and path == "/catalog/trains":
         q = qs.get("q", "")
@@ -656,6 +673,8 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
     if method == "POST" and path == "/trips/from-scenario":
         sc_id = body.get("scenario_id", "silent_fog_trap")
+        if sc_id == "backup_sellout_amber":
+            sc_id = "burn_rate_cliff"
         scenarios = build_preset_scenarios()
         if sc_id not in scenarios:
             return _resp(404, {"error": f"Unknown scenario_id: {sc_id}"})

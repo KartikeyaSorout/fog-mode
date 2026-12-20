@@ -12,7 +12,8 @@ const sameOrigin =
 const API_BASE = (sameOrigin || envBase || 'http://localhost:8000').replace(/\/$/, '');
 
 const SESSION_KEY = 'fog_mode_session_v1';
-const DEFAULT_TIMEOUT_MS = 12000;
+const DEFAULT_TIMEOUT_MS = 28000;
+let _allTrainsIndexPromise = null;
 
 export function getSessionId() {
   try {
@@ -155,7 +156,7 @@ async function request(
 
     if (!res.ok) {
       const detail =
-        (data && typeof data === 'object' && (data.detail || data.message)) ||
+        (data && typeof data === 'object' && (data.detail || data.error || data.message)) ||
         `HTTP ${res.status}`;
       const err = new Error(detail);
       err.status = res.status;
@@ -233,6 +234,16 @@ export async function subscribeEmail(email) {
 export async function searchTrains(query = '', limit = 120) {
   const params = new URLSearchParams({ q: String(query || ''), limit: String(limit) });
   return request(`/catalog/trains?${params.toString()}`);
+}
+
+export async function getAllTrainsIndex() {
+  if (!_allTrainsIndexPromise) {
+    _allTrainsIndexPromise = request('/catalog/index', { timeoutMs: 30000 }).catch((err) => {
+      _allTrainsIndexPromise = null;
+      throw err;
+    });
+  }
+  return _allTrainsIndexPromise;
 }
 
 export async function searchStations(query = '', limit = 60) {
@@ -363,6 +374,7 @@ export const api = {
   getShareLink,
   triggerWakeupCall,
   searchTrains,
+  getAllTrainsIndex,
   searchStations,
   getTrainStops,
   getConnections,
