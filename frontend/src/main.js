@@ -3,10 +3,10 @@ import { api, normalizeEvaluation, normalizeTrip } from './api.js';
 import { initWinterScene } from './scene3d.js';
 
 const SCENARIOS = [
-  { id: 'silent_fog_trap', label: 'Fog Blackout', fogDensity: 0.032 },
-  { id: 'dont_panic_recover', label: 'False Alarm Wait', fogDensity: 0.017 },
-  { id: 'burn_rate_cliff', label: 'Seat Sellout', fogDensity: 0.025 },
-  { id: 'preboard_tdr_rescue', label: '>3h Origin Refund', fogDensity: 0.029 },
+  { id: 'silent_fog_trap', label: 'Delayed / No GPS', fogDensity: 0.032 },
+  { id: 'dont_panic_recover', label: 'Wait & Watch', fogDensity: 0.017 },
+  { id: 'burn_rate_cliff', label: 'Seats Running Low', fogDensity: 0.025 },
+  { id: 'preboard_tdr_rescue', label: 'Full Refund Window', fogDensity: 0.029 },
 ];
 
 const BUS_DIRECTORY = [
@@ -400,7 +400,7 @@ function renderModal() {
         <div class="modal-card" role="dialog" aria-modal="true">
           <div class="modal-head">
             <div>
-              <h3>Check &amp; Track Any Train Connection</h3>
+              <h3>Add &amp; Track Any Train Connection</h3>
               <div style="display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap;">
                 <span class="badge-pill badge-blue">${appState.catalogTotal.toLocaleString('en-IN')}+ Indian Railways Trains</span>
                 <span class="badge-pill badge-green" id="stops-status-pill">${
@@ -881,8 +881,7 @@ function render() {
 
         <div class="fog-top-actions">
           <button type="button" class="btn-primary" id="btn-open-add-trip">
-            <span>+</span>
-            <span>Check My Trip</span>
+            <span>+ Add Trip</span>
           </button>
           ${
             appState.auth
@@ -1053,7 +1052,7 @@ function render() {
                 <span>Lock ${esc(s.safeAfterTime)} Backup</span>
               </button>
               <button type="button" class="btn-frosted" id="btn-open-alerts">
-                Send Alert to Email / SMS
+                Alerts (Email / SMS)
               </button>
               <button type="button" class="btn-frosted" id="btn-toggle-calc">
                 <span>See How We Calculated This</span>
@@ -1082,6 +1081,10 @@ function render() {
                         <div class="calc-metric-label">Refundable Fare</div>
                         <div class="calc-metric-val">Rs.${Number(s.ev.refundable_inr || 1160).toLocaleString('en-IN')}</div>
                       </div>
+                      <div class="calc-metric-box">
+                        <div class="calc-metric-label">Last Updated (mins ago)</div>
+                        <div class="calc-metric-val">${Math.max(0, Math.round(Number(s.ev.data_age_min ?? 0)))} mins ago</div>
+                      </div>
                     </div>
 
                     <div class="sim-controls-row">
@@ -1089,7 +1092,7 @@ function render() {
                       <button type="button" class="sim-chip-btn" data-eval-delay="${Math.max(15, s.ev.delay_minutes + 30)}">+30m Fog</button>
                       <button type="button" class="sim-chip-btn" data-eval-delay="${Math.max(30, s.ev.delay_minutes + 60)}">+60m Fog</button>
                       <button type="button" class="sim-chip-btn" data-eval-delay="${Math.max(5, s.ev.delay_minutes - 45)}">Train Recovers</button>
-                      <button type="button" class="sim-chip-btn" id="btn-sync-live">Sync Live Feed</button>
+                      <button type="button" class="sim-chip-btn" id="btn-sync-live">Refresh Status</button>
                       <button type="button" class="sim-chip-btn" id="btn-share-family">Copy 24h Family Link</button>
                     </div>
                   </div>
