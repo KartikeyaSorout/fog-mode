@@ -201,6 +201,35 @@ export async function createTrip(tripPayload) {
   return normalizeTrip(data);
 }
 
+export async function createFromScenario(scenarioId) {
+  const data = await request('/trips/from-scenario', {
+    method: 'POST',
+    body: { scenario_id: scenarioId },
+  });
+  if (data?.trip) return { ...data, trip: normalizeTrip(data.trip) };
+  return normalizeTrip(data);
+}
+
+export async function deleteTrip(tripId) {
+  return request(`/trips/${encodeURIComponent(tripId)}`, { method: 'DELETE' });
+}
+
+export async function patchContext(tripId, patch) {
+  const data = await request(`/trips/${encodeURIComponent(tripId)}/context`, {
+    method: 'PATCH',
+    body: patch,
+  });
+  if (data?.trip) return { ...data, trip: normalizeTrip(data.trip) };
+  return data;
+}
+
+export async function subscribeEmail(email) {
+  return request('/subscribe', {
+    method: 'POST',
+    body: { email },
+  });
+}
+
 export async function searchTrains(query = '', limit = 120) {
   const params = new URLSearchParams({ q: String(query || ''), limit: String(limit) });
   return request(`/catalog/trains?${params.toString()}`);
@@ -323,6 +352,10 @@ export const api = {
   sendOtp,
   listTrips,
   createTrip,
+  createFromScenario,
+  deleteTrip,
+  patchContext,
+  subscribeEmail,
   evaluateTrip,
   getBackups,
   parseTicket,

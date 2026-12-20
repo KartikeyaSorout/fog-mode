@@ -376,9 +376,11 @@ def _serve_spa_asset(path: str) -> dict[str, Any]:
     if ".." in key:
         return _resp(400, {"error": "Invalid asset path"})
     if key != "index.html" and key in _ASSET_CACHE:
-        ctype, data = _ASSET_CACHE[key]
+        cached = _ASSET_CACHE[key]
+        ctype, data, is_b64 = cached if len(cached) == 3 else (cached[0], cached[1], False)
         return {
             "statusCode": 200,
+            "isBase64Encoded": is_b64,
             "headers": {"Content-Type": ctype, "Cache-Control": "public, max-age=31536000, immutable"},
             "body": data,
         }
@@ -386,22 +388,31 @@ def _serve_spa_asset(path: str) -> dict[str, Any]:
         return _resp(404, {"error": "S3 client unavailable"})
     try:
         obj = s3_client.get_object(Bucket=WEB_BUCKET, Key=key)
-        data = obj["Body"].read().decode("utf-8")
+        raw_bytes = obj["Body"].read()
+        is_binary = key.endswith((".wasm", ".png", ".jpg", ".jpeg", ".webp", ".woff2", ".ico"))
+        data = base64.b64encode(raw_bytes).decode("ascii") if is_binary else raw_bytes.decode("utf-8")
         ctype = (
             "text/html; charset=utf-8"
             if key.endswith(".html")
             else "application/javascript; charset=utf-8"
-            if key.endswith(".js")
+            if key.endswith((".js", ".mjs"))
             else "text/css; charset=utf-8"
             if key.endswith(".css")
+            else "application/wasm"
+            if key.endswith(".wasm")
             else "image/svg+xml"
             if key.endswith(".svg")
+            else "image/png"
+            if key.endswith(".png")
+            else "application/octet-stream"
+            if is_binary
             else "text/plain; charset=utf-8"
         )
         if key != "index.html":
-            _ASSET_CACHE[key] = (ctype, data)
+            _ASSET_CACHE[key] = (ctype, data, is_binary)
         return {
             "statusCode": 200,
+            "isBase64Encoded": is_binary,
             "headers": {
                 "Content-Type": ctype,
                 "Cache-Control": "no-cache" if key == "index.html" else "public, max-age=31536000, immutable",

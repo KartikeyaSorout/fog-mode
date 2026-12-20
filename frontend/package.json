@@ -9,14 +9,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "lucide-react": "^0.511.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "three": "^0.174.0"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.1.8",
-    "@vitejs/plugin-react": "^4.5.0",
-    "tailwindcss": "^4.1.8",
     "vite": "^6.3.5"
   }
 }
