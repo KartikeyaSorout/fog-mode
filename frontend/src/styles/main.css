@@ -1100,6 +1100,38 @@ body {
   box-shadow: 0 0 0 3px rgba(59, 91, 219, 0.16);
 }
 
+.filter-tabs-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+}
+
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.mode-chip-train {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.mode-chip-bus {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .otp-demo-pill {
   margin-top: 12px;
   width: 100%;

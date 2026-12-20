@@ -9,6 +9,17 @@ const SCENARIOS = [
   { id: 'preboard_tdr_rescue', label: '>3h Origin Refund', fogDensity: 0.029 },
 ];
 
+const BUS_DIRECTORY = [
+  { id: 'ZING-MAX-2315', operator: 'Zingbus Maxx Volvo AC', hub: 'ISBT Kashmiri Gate', dest: 'Chandigarh', dep: '11:15 PM', fare: 1180 },
+  { id: 'HRTC-HIM-2340', operator: 'HRTC Himsuta Volvo', hub: 'ISBT Kashmiri Gate', dest: 'Shimla / Manali', dep: '11:40 PM', fare: 1290 },
+  { id: 'RSRTC-GLD-2245', operator: 'RSRTC Goldline Volvo AC', hub: 'Dhaula Kuan / Bikaner House', dest: 'Jaipur', dep: '10:45 PM', fare: 840 },
+  { id: 'NUEGO-EV-2355', operator: 'NueGo Electric AC Coach', hub: 'ISBT Kashmiri Gate', dest: 'Dehradun', dep: '11:55 PM', fare: 920 },
+  { id: 'FLIX-SLP-0030', operator: 'FlixBus AC Sleeper', hub: 'ISBT Anand Vihar', dest: 'Lucknow / Agra', dep: '12:30 AM', fare: 1050 },
+  { id: 'UTC-VOL-2250', operator: 'UTC Uttarakhand Volvo', hub: 'ISBT Anand Vihar', dest: 'Dehradun / Haridwar', dep: '10:50 PM', fare: 990 },
+  { id: 'UPSRTC-JAN-2320', operator: 'UPSRTC Janrath AC 2x2', hub: 'ISBT Anand Vihar', dest: 'Kanpur / Lucknow', dep: '11:20 PM', fare: 790 },
+  { id: 'PRTC-VOL-0015', operator: 'PEPSU PRTC Volvo AC', hub: 'ISBT Kashmiri Gate', dest: 'Amritsar / Jalandhar', dep: '12:15 AM', fare: 1140 },
+];
+
 const FALLBACK_TRIP = normalizeTrip({
   id: 'trip-demo-12985',
   trip_id: 'trip-demo-12985',
@@ -48,6 +59,7 @@ const appState = {
   showCalcDrawer: false,
   backups: [],
   backupsLoading: false,
+  backupFilter: 'all', // 'all' | 'train' | 'bus'
   highlightedBackupId: null,
   otaCompareByCard: {},
   fareCompareCache: null,
@@ -56,6 +68,10 @@ const appState = {
   allTrains: [],
   trainResults: [],
   trainRenderLimit: 80,
+  leg2RenderLimit: 80,
+  showLeg1Dropdown: false,
+  showLeg2Dropdown: false,
+  leg2HubConnections: [],
   selectedTrainStops: [],
   draftFileName: '',
   draftTrainQuery: '12417 Prayagraj SF Express',
@@ -63,9 +79,10 @@ const appState = {
   draftFrom: 'PRYJ',
   draftTo: 'NDLS',
   draftLeg2Type: 'bus',
-  draftServiceId: 'VOLVO-2330',
+  draftServiceId: 'ZING-MAX-2315',
+  draftLeg2Query: 'ZING-MAX-2315 Zingbus Maxx Volvo AC',
   draftDestCity: 'Chandigarh',
-  draftFare: '1160',
+  draftFare: '1180',
   toastTimer: null,
   sceneCtrl: null,
   arcTrainLoopId: 0,
@@ -237,12 +254,14 @@ async function loadBackupsForSelectedTrip() {
     const list = Array.isArray(res?.backups) ? res.backups : [];
     appState.backups = list;
   } catch {
+    const ic = trip.train?.interchange_station || 'NDLS';
+    const dest = trip.leg2?.destination_city || 'Chandigarh';
     appState.backups = [
       {
         id: 'bk-train-fallback',
         type: 'train',
         operator: 'Indian Railways',
-        service: `Morning Express (${trip.train?.interchange_station || 'NDLS'} → ${trip.leg2?.destination_city || 'Chandigarh'})`,
+        service: `Morning Express (${ic} → ${dest})`,
         departs: new Date(Date.now() + 260 * 60000).toISOString(),
         arrives: new Date(Date.now() + 510 * 60000).toISOString(),
         fare_inr: 770,
@@ -250,15 +269,40 @@ async function loadBackupsForSelectedTrip() {
         tag: 'Safe After Delay',
       },
       {
-        id: 'bk-bus-fallback',
+        id: 'bk-bus-zing',
         type: 'bus',
-        operator: `State/Volvo Backup (${trip.train?.interchange_station || 'NDLS'} → ${trip.leg2?.destination_city || 'Chandigarh'})`,
-        service: 'VOLVO-AC-SLEEPER',
-        departs: new Date(Date.now() + 215 * 60000).toISOString(),
-        arrives: new Date(Date.now() + 485 * 60000).toISOString(),
-        fare_inr: 1260,
-        seats: 6,
-        tag: 'Direct Coach',
+        operator: 'Zingbus Maxx Volvo AC',
+        service: `Zingbus Maxx Volvo AC (ISBT Kashmiri Gate → ${dest})`,
+        departs: new Date(Date.now() + 205 * 60000).toISOString(),
+        arrives: new Date(Date.now() + 475 * 60000).toISOString(),
+        fare_inr: 1180,
+        seats: 7,
+        transfer_note: 'Night Cab / Metro',
+        tag: 'VOLVO AC',
+      },
+      {
+        id: 'bk-bus-rtc',
+        type: 'bus',
+        operator: 'State RTC Goldline Volvo',
+        service: `State RTC Goldline Volvo (ISBT Hub → ${dest})`,
+        departs: new Date(Date.now() + 240 * 60000).toISOString(),
+        arrives: new Date(Date.now() + 515 * 60000).toISOString(),
+        fare_inr: 890,
+        seats: 9,
+        transfer_note: 'Direct ISBT Bay',
+        tag: 'GOVT VOLVO',
+      },
+      {
+        id: 'bk-bus-nuego',
+        type: 'bus',
+        operator: 'NueGo / FlixBus AC Sleeper',
+        service: `NueGo Electric AC Sleeper (${ic} → ${dest})`,
+        departs: new Date(Date.now() + 285 * 60000).toISOString(),
+        arrives: new Date(Date.now() + 545 * 60000).toISOString(),
+        fare_inr: 1290,
+        seats: 11,
+        transfer_note: '24x7 Lounge Pickup',
+        tag: 'AC SLEEPER',
       },
     ];
   } finally {
@@ -414,7 +458,7 @@ function renderModal() {
                     autocomplete="off"
                   />
                 </div>
-                <div id="train-dropdown-wrap" class="train-dropdown"></div>
+                <div id="train-dropdown-wrap" class="train-dropdown" style="display: ${appState.showLeg1Dropdown ? 'block' : 'none'};"></div>
               </div>
 
               <div class="form-grid-2" id="stops-fields-wrap" style="margin-top: 12px;">
@@ -425,6 +469,11 @@ function renderModal() {
             <div class="modal-section">
               <div class="modal-section-title">
                 <span>2. Leg 2 &bull; Connecting Train or Bus</span>
+                <span id="leg2-mode-caption" style="color: var(--ink-soft); font-weight: 600; text-transform: none; letter-spacing: 0;">${
+                  appState.draftLeg2Type === 'train'
+                    ? `${appState.catalogTotal.toLocaleString('en-IN')}+ trains ready`
+                    : `${BUS_DIRECTORY.length} Volvo &amp; State RTC operators`
+                }</span>
               </div>
 
               <div class="form-grid-2">
@@ -436,10 +485,26 @@ function renderModal() {
                   </select>
                 </div>
                 <div>
-                  <label class="field-label" for="leg2-service-input">Leg 2 Train No or Bus Name</label>
-                  <input id="leg2-service-input" class="field-control" value="${esc(appState.draftServiceId ?? 'VOLVO-2330')}" placeholder="e.g. 12015 or VOLVO-2330" />
+                  <label class="field-label" for="leg2-service-input">${
+                    appState.draftLeg2Type === 'train'
+                      ? 'Leg 2 Train (Type any train no or name)'
+                      : 'Leg 2 Bus Operator / Service'
+                  }</label>
+                  <div class="search-input-wrap">
+                    <svg class="search-input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                    <input
+                      id="leg2-service-input"
+                      class="field-control"
+                      value="${esc(appState.draftLeg2Query ?? appState.draftServiceId ?? 'ZING-MAX-2315 Zingbus Maxx Volvo AC')}"
+                      placeholder="${appState.draftLeg2Type === 'train' ? 'Search 17,816+ connecting trains...' : 'Search Zingbus, HRTC, RSRTC, NueGo...'}"
+                      autocomplete="off"
+                    />
+                  </div>
                 </div>
               </div>
+              <div id="leg2-dropdown-wrap" class="train-dropdown" style="display: ${appState.showLeg2Dropdown ? 'block' : 'none'};"></div>
 
               <div class="form-grid-2" style="margin-top: 10px;">
                 <div>
@@ -815,7 +880,7 @@ function render() {
         </div>
 
         <div class="fog-top-actions">
-          <button type="button" class="btn-frosted" id="btn-open-add-trip">
+          <button type="button" class="btn-primary" id="btn-open-add-trip">
             <span>+</span>
             <span>Check My Trip</span>
           </button>
@@ -1035,30 +1100,43 @@ function render() {
 
           <section class="backups-section" id="backups-section">
             <div class="backups-head">
-              <h3>Safe Backup Rides (After You Arrive)</h3>
-              <span class="backups-caption">Only showing options departing after ${esc(s.safeAfterTime)} + transfer</span>
+              <div>
+                <h3>Safe Backup Rides (After You Arrive)</h3>
+                <span class="backups-caption">Only showing options departing after ${esc(s.safeAfterTime)} + transfer</span>
+              </div>
+              <div class="filter-tabs-mini" role="tablist" aria-label="Filter backup rides">
+                <button type="button" class="fog-tab-btn ${appState.backupFilter === 'all' ? 'active' : ''}" data-backup-filter="all">All (${appState.backups.length})</button>
+                <button type="button" class="fog-tab-btn ${appState.backupFilter === 'train' ? 'active' : ''}" data-backup-filter="train">Trains (${appState.backups.filter((x) => x.type === 'train').length})</button>
+                <button type="button" class="fog-tab-btn ${appState.backupFilter === 'bus' ? 'active' : ''}" data-backup-filter="bus">Buses (${appState.backups.filter((x) => x.type === 'bus').length})</button>
+              </div>
             </div>
 
             <div class="backups-grid">
-              ${
-                appState.backupsLoading
-                  ? `<div class="glass-panel backup-card"><p class="backup-meta">Finding safe connecting trains &amp; coaches after your arrival...</p></div>`
-                  : appState.backups.length === 0
-                    ? `<div class="glass-panel backup-card"><p class="backup-meta">No post-arrival backup options needed right now.</p></div>`
-                    : appState.backups
-                        .slice(0, 4)
+              ${(() => {
+                const filteredBackups =
+                  appState.backupFilter === 'all'
+                    ? appState.backups
+                    : appState.backups.filter((x) => x.type === appState.backupFilter);
+                return appState.backupsLoading
+                  ? `<div class="glass-panel backup-card"><p class="backup-meta">Finding safe connecting trains &amp; buses after your arrival...</p></div>`
+                  : filteredBackups.length === 0
+                    ? `<div class="glass-panel backup-card"><p class="backup-meta">No ${esc(appState.backupFilter === 'all' ? 'post-arrival backup' : appState.backupFilter)} options listed right now.</p></div>`
+                    : filteredBackups
+                        .slice(0, 6)
                         .map((b, idx) => {
                           const bkKey = String(b.id || idx);
                           const isExpanded = Boolean(appState.otaCompareByCard[bkKey]);
                           const otaLinks = buildFallbackOtaLinks(b, trip);
                           const isHighlighted = appState.highlightedBackupId === bkKey;
+                          const isBus = b.type === 'bus';
                           return `
                             <article class="glass-panel backup-card ${isHighlighted ? 'highlighted' : ''}">
                               <div>
-                                <div class="backup-top">
-                                  <h4 class="backup-name">${esc(b.service || b.operator)}</h4>
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                                  <span class="mode-chip ${isBus ? 'mode-chip-bus' : 'mode-chip-train'}">${isBus ? 'Volvo / AC Bus' : 'Express Train'}</span>
                                   <span class="backup-fare">Rs.${Number(b.fare_inr || 980).toLocaleString('en-IN')}</span>
                                 </div>
+                                <h4 class="backup-name">${esc(b.service || b.operator)}</h4>
                                 <div class="backup-meta" style="margin-top: 6px;">
                                   Leaves <strong>${esc(fmtTime(b.departs))}</strong> &bull; ${Number(b.seats || 6)} seats left
                                 </div>
@@ -1096,8 +1174,8 @@ function render() {
                             </article>
                           `;
                         })
-                        .join('')
-              }
+                        .join('');
+              })()}
             </div>
           </section>
         </main>
@@ -1152,6 +1230,10 @@ function computeFilteredTrains(query) {
 function renderTrainDropdownItems() {
   const wrap = document.getElementById('train-dropdown-wrap');
   if (!wrap) return;
+  if (!appState.showLeg1Dropdown) {
+    wrap.style.display = 'none';
+    return;
+  }
   const query = document.getElementById('train-search-input')?.value ?? appState.draftTrainQuery ?? '';
   const allMatches = computeFilteredTrains(query);
   const limit = appState.trainRenderLimit || 80;
@@ -1162,7 +1244,7 @@ function renderTrainDropdownItems() {
   wrap.innerHTML =
     `<div class="train-dropdown-head">
       <span>Showing ${visible.length.toLocaleString('en-IN')} of ${allMatches.length.toLocaleString('en-IN')} trains${query ? ` matching "${esc(query)}"` : ' (all catalog trains)'}</span>
-      <span style="color:#2563eb;">Scroll for more</span>
+      <button type="button" id="btn-close-leg1-dd" style="border:none; background:transparent; color:#2563eb; font-weight:700; cursor:pointer;">Close</button>
     </div>` +
     (visible.length === 0
       ? `<div style="padding: 12px; font-size: 12.5px; color: #475569;">No exact catalog match for "${esc(query)}" — you can still enter custom train number &amp; stations below.</div>`
@@ -1190,6 +1272,11 @@ function renderTrainDropdownItems() {
     }
   };
 
+  document.getElementById('btn-close-leg1-dd')?.addEventListener('click', () => {
+    appState.showLeg1Dropdown = false;
+    wrap.style.display = 'none';
+  });
+
   document.getElementById('btn-load-more-trains')?.addEventListener('click', () => {
     appState.trainRenderLimit = (appState.trainRenderLimit || 80) + 150;
     renderTrainDropdownItems();
@@ -1201,12 +1288,146 @@ function renderTrainDropdownItems() {
       const found = allMatches.find((r) => String(r[0]) === String(num));
       appState.draftTrainNo = num;
       appState.draftTrainQuery = found ? `${found[0]} ${found[1]}` : num;
+      appState.showLeg1Dropdown = false;
       if (found?.[2]) appState.draftFrom = found[2];
       if (found?.[3]) appState.draftTo = found[3];
       const inp = document.getElementById('train-search-input');
       if (inp) inp.value = appState.draftTrainQuery;
-      renderTrainDropdownItems();
+      wrap.style.display = 'none';
       await fetchStopsForDraftTrain(num);
+    });
+  });
+}
+
+function renderLeg2DropdownItems() {
+  const wrap = document.getElementById('leg2-dropdown-wrap');
+  if (!wrap) return;
+  if (!appState.showLeg2Dropdown) {
+    wrap.style.display = 'none';
+    return;
+  }
+
+  const mode = document.getElementById('leg2-type-input')?.value || appState.draftLeg2Type || 'bus';
+  const query = (document.getElementById('leg2-service-input')?.value ?? '').trim();
+
+  if (mode === 'bus') {
+    const qLower = query.toLowerCase();
+    const isDefault = BUS_DIRECTORY.some((b) => `${b.id} ${b.operator}`.toLowerCase() === qLower);
+    const matches =
+      !query || isDefault
+        ? BUS_DIRECTORY
+        : BUS_DIRECTORY.filter((b) =>
+            `${b.id} ${b.operator} ${b.hub} ${b.dest}`.toLowerCase().includes(qLower)
+          );
+
+    wrap.style.display = 'block';
+    wrap.innerHTML =
+      `<div class="train-dropdown-head">
+        <span>Volvo &amp; State RTC Buses (${matches.length} operators)</span>
+        <button type="button" id="btn-close-leg2-dd" style="border:none; background:transparent; color:#2563eb; font-weight:700; cursor:pointer;">Close</button>
+      </div>` +
+      (matches.length === 0
+        ? `<div style="padding: 12px; font-size: 12.5px; color: #475569;">No preset match — your custom bus name will still be tracked.</div>`
+        : matches
+            .map(
+              (b) => `
+            <button type="button" class="train-option-btn ${b.id === appState.draftServiceId ? 'selected' : ''}" data-pick-bus="${esc(b.id)}">
+              <span style="font-size: 13px; font-weight: 700; color: #0f172a;">
+                <span class="mode-chip mode-chip-bus" style="margin-right: 6px;">BUS</span>
+                <span>${esc(b.operator)} &bull; ${esc(b.hub)}</span>
+              </span>
+              <span style="font-size: 11.5px; color: #475569; white-space:nowrap;">${esc(b.dep)} &bull; Rs.${b.fare}</span>
+            </button>
+          `
+            )
+            .join(''));
+
+    document.getElementById('btn-close-leg2-dd')?.addEventListener('click', () => {
+      appState.showLeg2Dropdown = false;
+      wrap.style.display = 'none';
+    });
+
+    wrap.querySelectorAll('[data-pick-bus]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const bid = btn.getAttribute('data-pick-bus');
+        const bus = BUS_DIRECTORY.find((b) => b.id === bid);
+        if (bus) {
+          appState.draftServiceId = bus.id;
+          appState.draftLeg2Query = `${bus.id} ${bus.operator}`;
+          appState.draftDestCity = bus.dest;
+          appState.draftFare = String(bus.fare);
+          const sInp = document.getElementById('leg2-service-input');
+          const dInp = document.getElementById('dest-city-input');
+          const fInp = document.getElementById('fare-input');
+          if (sInp) sInp.value = appState.draftLeg2Query;
+          if (dInp) dInp.value = appState.draftDestCity;
+          if (fInp) fInp.value = appState.draftFare;
+        }
+        appState.showLeg2Dropdown = false;
+        wrap.style.display = 'none';
+      });
+    });
+    return;
+  }
+
+  // Leg 2 Connecting Train: show hub connections + full 17,816+ Indian Railways directory
+  const allMatches = computeFilteredTrains(query);
+  const limit = appState.leg2RenderLimit || 80;
+  const visible = allMatches.slice(0, limit);
+  const hasMore = allMatches.length > visible.length;
+
+  wrap.style.display = 'block';
+  wrap.innerHTML =
+    `<div class="train-dropdown-head">
+      <span>Showing ${visible.length.toLocaleString('en-IN')} of ${allMatches.length.toLocaleString('en-IN')} connecting trains</span>
+      <button type="button" id="btn-close-leg2-dd" style="border:none; background:transparent; color:#2563eb; font-weight:700; cursor:pointer;">Close</button>
+    </div>` +
+    (visible.length === 0
+      ? `<div style="padding: 12px; font-size: 12.5px; color: #475569;">No exact train match for "${esc(query)}" — custom train number will still work.</div>`
+      : visible
+          .map(
+            (row) => `
+          <button type="button" class="train-option-btn ${row[0] === appState.draftServiceId ? 'selected' : ''}" data-pick-leg2-train="${esc(row[0])}">
+            <span style="font-size: 13px; font-weight: 700; color: #0f172a; display:flex; align-items:center;">
+              <span class="train-num-chip">${esc(row[0])}</span>
+              <span>${esc(row[1])}</span>
+            </span>
+            <span style="font-size: 11.5px; color: #475569; white-space:nowrap;">${esc(row[2] || 'ORIG')} &rarr; ${esc(row[3] || 'DEST')}</span>
+          </button>
+        `
+          )
+          .join('')) +
+    (hasMore
+      ? `<button type="button" id="btn-load-more-leg2" style="width:100%; padding:10px; border:none; background:#f8fafc; color:#2563eb; font-weight:700; font-size:12.5px; cursor:pointer;">Load next 150 trains (${(allMatches.length - visible.length).toLocaleString('en-IN')} remaining)</button>`
+      : '');
+
+  wrap.onscroll = () => {
+    if (hasMore && wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 40) {
+      appState.leg2RenderLimit = (appState.leg2RenderLimit || 80) + 150;
+      renderLeg2DropdownItems();
+    }
+  };
+
+  document.getElementById('btn-close-leg2-dd')?.addEventListener('click', () => {
+    appState.showLeg2Dropdown = false;
+    wrap.style.display = 'none';
+  });
+
+  document.getElementById('btn-load-more-leg2')?.addEventListener('click', () => {
+    appState.leg2RenderLimit = (appState.leg2RenderLimit || 80) + 150;
+    renderLeg2DropdownItems();
+  });
+
+  wrap.querySelectorAll('[data-pick-leg2-train]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const num = btn.getAttribute('data-pick-leg2-train');
+      const found = allMatches.find((r) => String(r[0]) === String(num));
+      appState.draftServiceId = num;
+      appState.draftLeg2Query = found ? `${found[0]} ${found[1]}` : num;
+      appState.showLeg2Dropdown = false;
+      const inp = document.getElementById('leg2-service-input');
+      if (inp) inp.value = appState.draftLeg2Query;
+      wrap.style.display = 'none';
     });
   });
 }
@@ -1363,7 +1584,14 @@ function bindShellEvents() {
     }
   });
 
-  // Backup card OTA comparison toggles
+  // Backup card OTA comparison & filter tabs
+  document.querySelectorAll('[data-backup-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.backupFilter = btn.getAttribute('data-backup-filter') || 'all';
+      render();
+    });
+  });
+
   document.querySelectorAll('[data-toggle-ota]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const key = btn.getAttribute('data-toggle-ota');
@@ -1393,6 +1621,9 @@ function bindShellEvents() {
   document.getElementById('btn-open-add-trip')?.addEventListener('click', async () => {
     appState.modal = 'add_trip';
     appState.trainRenderLimit = 80;
+    appState.leg2RenderLimit = 80;
+    appState.showLeg1Dropdown = false;
+    appState.showLeg2Dropdown = false;
     if (!appState.draftTrainNo) appState.draftTrainNo = '12417';
     renderModalRoot();
     try {
@@ -1443,12 +1674,19 @@ function bindModalEvents() {
   // Instant train search input inside Check My Trip modal (never blows focus!)
   const trainInput = document.getElementById('train-search-input');
   if (trainInput) {
-    renderTrainDropdownItems();
+    if (appState.showLeg1Dropdown) renderTrainDropdownItems();
+    trainInput.addEventListener('focus', () => {
+      appState.showLeg1Dropdown = true;
+      appState.showLeg2Dropdown = false;
+      renderTrainDropdownItems();
+      const l2Wrap = document.getElementById('leg2-dropdown-wrap');
+      if (l2Wrap) l2Wrap.style.display = 'none';
+    });
     trainInput.addEventListener('input', (e) => {
       const val = e.target.value;
       appState.draftTrainQuery = val;
       appState.trainRenderLimit = 80;
-      // Show matching options instantly (0ms) from indexed 17.8k trains
+      appState.showLeg1Dropdown = true;
       renderTrainDropdownItems();
 
       const m = val.match(/\b(\d{4,5})\b/);
@@ -1470,6 +1708,62 @@ function bindModalEvents() {
           }
         }, 180);
       }
+    });
+  }
+
+  // Leg 2 mode switcher + instant connecting train / Volvo bus picker
+  const leg2Select = document.getElementById('leg2-type-input');
+  const leg2Input = document.getElementById('leg2-service-input');
+  if (leg2Select) {
+    leg2Select.addEventListener('change', () => {
+      appState.draftLeg2Type = leg2Select.value;
+      appState.leg2RenderLimit = 80;
+      appState.showLeg1Dropdown = false;
+      appState.showLeg2Dropdown = true;
+      const t1Wrap = document.getElementById('train-dropdown-wrap');
+      if (t1Wrap) t1Wrap.style.display = 'none';
+      if (appState.draftLeg2Type === 'train') {
+        appState.draftServiceId = '12015';
+        appState.draftLeg2Query = '';
+        if (leg2Input) {
+          leg2Input.value = '';
+          leg2Input.placeholder = 'Search 17,816+ connecting trains...';
+        }
+      } else {
+        appState.draftServiceId = BUS_DIRECTORY[0].id;
+        appState.draftLeg2Query = `${BUS_DIRECTORY[0].id} ${BUS_DIRECTORY[0].operator}`;
+        if (leg2Input) {
+          leg2Input.value = appState.draftLeg2Query;
+          leg2Input.placeholder = 'Search Zingbus, HRTC, RSRTC, NueGo...';
+        }
+      }
+      const cap2 = document.getElementById('leg2-mode-caption');
+      if (cap2) {
+        cap2.textContent =
+          appState.draftLeg2Type === 'train'
+            ? `${appState.catalogTotal.toLocaleString('en-IN')}+ trains ready`
+            : `${BUS_DIRECTORY.length} Volvo & State RTC operators`;
+      }
+      renderLeg2DropdownItems();
+    });
+  }
+  if (leg2Input) {
+    if (appState.showLeg2Dropdown) renderLeg2DropdownItems();
+    leg2Input.addEventListener('focus', () => {
+      appState.showLeg2Dropdown = true;
+      appState.showLeg1Dropdown = false;
+      const t1Wrap = document.getElementById('train-dropdown-wrap');
+      if (t1Wrap) t1Wrap.style.display = 'none';
+      renderLeg2DropdownItems();
+    });
+    leg2Input.addEventListener('input', (e) => {
+      appState.draftLeg2Query = e.target.value;
+      appState.leg2RenderLimit = 80;
+      appState.showLeg2Dropdown = true;
+      const m2 = e.target.value.match(/\b(\d{4,5})\b/);
+      if (m2) appState.draftServiceId = m2[1];
+      else appState.draftServiceId = e.target.value.trim();
+      renderLeg2DropdownItems();
     });
   }
 
@@ -1512,7 +1806,16 @@ function bindModalEvents() {
     const fromCode = (document.getElementById('boarding-input')?.value || 'PRYJ').trim().toUpperCase();
     const toCode = (document.getElementById('interchange-input')?.value || 'NDLS').trim().toUpperCase();
     const leg2Type = document.getElementById('leg2-type-input')?.value || 'bus';
-    const serviceId = (document.getElementById('leg2-service-input')?.value || 'VOLVO-2330').trim().toUpperCase();
+    const rawL2 = document.getElementById('leg2-service-input')?.value || appState.draftServiceId || 'ZING-MAX-2315';
+    const l2NumMatch = rawL2.match(/\b(\d{4,5})\b/);
+    const l2BusMatch = rawL2.match(/^([A-Z0-9-]+)/i);
+    const serviceId = (
+      leg2Type === 'train'
+        ? l2NumMatch?.[1] || appState.draftServiceId || '12015'
+        : l2BusMatch?.[1] || appState.draftServiceId || 'ZING-MAX-2315'
+    )
+      .trim()
+      .toUpperCase();
     const destCity = (document.getElementById('dest-city-input')?.value || 'Chandigarh').trim();
     const fareInr = Math.max(0, Number(document.getElementById('fare-input')?.value || 1160));
 

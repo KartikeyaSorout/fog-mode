@@ -1111,22 +1111,59 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             pass
 
         bus_hubs = get_bus_hubs_for_station(interchange)
-        bus_hub = leg2_station if leg2_type == "bus" else (bus_hubs[0]["hub"] if bus_hubs else interchange)
-        backups.append(
-            {
-                "service_id": f"BUS-{dest_city[:3].upper()}-1",
-                "mode": "bus",
-                "service_name": f"AC Volvo Backup ({bus_hub} -> {dest_city})",
-                "origin_hub": bus_hub,
-                "dest_city": dest_city,
-                "departure_iso": (sched_arr_dt + timedelta(minutes=195)).isoformat(),
-                "fare_inr": max(450, int(fare * 0.9)),
-                "seats_left": int(body.get("backup_seats_left", 7)),
-                "burn_rate_per_hr": float(body.get("backup_burn_rate", 5.0)),
-                "availability_tag": "VOLVO_AC",
-                "transfer_from_interchange": "Night Cab / Metro",
-            }
-        )
+        hub_primary = leg2_station if leg2_type == "bus" else (bus_hubs[0]["hub"] if bus_hubs else f"{interchange} ISBT")
+        hub_secondary = bus_hubs[1]["hub"] if len(bus_hubs) > 1 else hub_primary
+        bus_fleet = [
+            (
+                f"ZING-{dest_city[:3].upper()}-1",
+                f"Zingbus Maxx Volvo AC ({hub_primary} -> {dest_city})",
+                hub_primary,
+                185,
+                max(490, int(fare * 0.92)),
+                int(body.get("backup_seats_left", 7)),
+                float(body.get("backup_burn_rate", 5.0)),
+                "VOLVO_AC",
+                "Night Cab / Metro",
+            ),
+            (
+                f"RTC-{dest_city[:3].upper()}-2",
+                f"State RTC Goldline Volvo ({hub_secondary} -> {dest_city})",
+                hub_secondary,
+                225,
+                max(420, int(fare * 0.82)),
+                9,
+                3.5,
+                "GOVT_VOLVO",
+                "Direct ISBT Bay",
+            ),
+            (
+                f"FLIX-{dest_city[:3].upper()}-3",
+                f"NueGo / FlixBus Electric AC Sleeper ({hub_primary} -> {dest_city})",
+                hub_primary,
+                270,
+                max(550, int(fare * 1.05)),
+                11,
+                2.5,
+                "AC_SLEEPER",
+                "24x7 Lounge Pickup",
+            ),
+        ]
+        for b_id, b_name, b_hub, b_off, b_fare, b_seats, b_burn, b_tag, b_xfer in bus_fleet:
+            backups.append(
+                {
+                    "service_id": b_id,
+                    "mode": "bus",
+                    "service_name": b_name,
+                    "origin_hub": b_hub,
+                    "dest_city": dest_city,
+                    "departure_iso": (sched_arr_dt + timedelta(minutes=b_off)).isoformat(),
+                    "fare_inr": b_fare,
+                    "seats_left": b_seats,
+                    "burn_rate_per_hr": b_burn,
+                    "availability_tag": b_tag,
+                    "transfer_from_interchange": b_xfer,
+                }
+            )
 
         trip = _save_and_init_trip(
             train=train,
