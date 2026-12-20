@@ -497,9 +497,29 @@ function renderModal() {
   return '';
 }
 
-function render() {
+function ensureRootContainers() {
   const root = document.getElementById('app');
-  if (!root) return;
+  if (!root) return {};
+  let shellRoot = document.getElementById('app-shell-root');
+  let modalRoot = document.getElementById('app-modal-root');
+  if (!shellRoot || !modalRoot) {
+    root.innerHTML = '<div id="app-shell-root"></div><div id="app-modal-root"></div>';
+    shellRoot = document.getElementById('app-shell-root');
+    modalRoot = document.getElementById('app-modal-root');
+  }
+  return { shellRoot, modalRoot };
+}
+
+function renderModalRoot() {
+  const { modalRoot } = ensureRootContainers();
+  if (!modalRoot) return;
+  modalRoot.innerHTML = renderModal();
+  bindModalEvents();
+}
+
+function render() {
+  const { shellRoot } = ensureRootContainers();
+  if (!shellRoot) return;
 
   const trip = getSelectedTrip();
   const s = buildHeroStrings(trip);
@@ -509,7 +529,7 @@ function render() {
       ? 'Fog Density: Light (Vis ~650m)'
       : 'Fog Density: Moderate (Vis < 350m)';
 
-  root.innerHTML = `
+  shellRoot.innerHTML = `
     <div class="fog-shell">
       <header class="glass-panel fog-topbar">
         <div class="fog-brand">
@@ -821,10 +841,9 @@ function render() {
         </main>
       </div>
     </div>
-    ${renderModal()}
   `;
 
-  bindDomEvents();
+  bindShellEvents();
   startArcTrainAnimation(trip);
 }
 
@@ -959,13 +978,15 @@ async function fetchStopsForDraftTrain(trainNo) {
   }
 }
 
-function bindDomEvents() {
+function bindShellEvents() {
   // Preset scenario pills
   document.querySelectorAll('[data-scenario]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const scId = btn.getAttribute('data-scenario');
+      const scObj = SCENARIOS.find((s) => s.id === scId);
       appState.activeScenario = scId;
       btn.disabled = true;
+      showToast(`Loading ${scObj?.label || 'scenario'}...`);
       try {
         const res = await api.createFromScenario(scId);
         const created = normalizeTrip(res.trip || res);
@@ -1026,7 +1047,7 @@ function bindDomEvents() {
 
   document.getElementById('btn-open-alerts')?.addEventListener('click', () => {
     appState.modal = 'alert';
-    render();
+    renderModalRoot();
   });
 
   document.getElementById('btn-toggle-calc')?.addEventListener('click', () => {
@@ -1094,7 +1115,7 @@ function bindDomEvents() {
     appState.modal = 'add_trip';
     appState.trainRenderLimit = 80;
     if (!appState.draftTrainNo) appState.draftTrainNo = '12417';
-    render();
+    renderModalRoot();
     try {
       if (!appState.allTrains.length) {
         const idxRes = await api.getAllTrainsIndex();
@@ -1102,32 +1123,41 @@ function bindDomEvents() {
           appState.allTrains = idxRes.trains;
           appState.catalogTotal = Number(idxRes.count || idxRes.trains.length);
           const cap = document.getElementById('train-count-caption');
-          if (cap) cap.textContent = `${appState.catalogTotal.toLocaleString('en-IN')} trains indexed`;
+          if (cap) cap.textContent = `${appState.catalogTotal.toLocaleString('en-IN')} trains loaded`;
           renderTrainDropdownItems();
         }
       }
       await fetchStopsForDraftTrain(appState.draftTrainNo);
-    } catch {
+    } catch (err) {
       // Fallback to searchTrains if full index fetch failed
       try {
-        const catRes = await api.searchTrains('', 300);
-        if (Array.isArray(catRes?.trains)) appState.trainResults = catRes.trains;
+        const catRes = await api.searchTrains('', 400);
+        if (Array.isArray(catRes?.trains)) {
+          appState.trainResults = catRes.trains;
+          const cap = document.getElementById('train-count-caption');
+          if (cap) cap.textContent = `${catRes.trains.length} trains ready`;
+        }
         renderTrainDropdownItems();
       } catch {
-        // Keep editable draft state
+        const cap = document.getElementById('train-count-caption');
+        if (cap) cap.textContent = err?.message || 'Unable to load server directory';
       }
     }
   });
+}
+
+function bindModalEvents() {
+  if (!appState.modal) return;
 
   // Modal close handlers
   document.getElementById('btn-close-modal')?.addEventListener('click', () => {
     appState.modal = null;
-    render();
+    renderModalRoot();
   });
   document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-backdrop') {
       appState.modal = null;
-      render();
+      renderModalRoot();
     }
   });
 
@@ -1186,10 +1216,10 @@ function bindDomEvents() {
       if (l2.service_id) appState.draftServiceId = l2.service_id;
       if (l2.destination_city) appState.draftDestCity = l2.destination_city;
       if (l2.fare_inr) appState.draftFare = String(l2.fare_inr);
-      render();
+      renderModalRoot();
       showToast('Ticket details extracted.');
     } catch {
-      render();
+      renderModalRoot();
       showToast('Could not auto-read image; pick train below.');
     }
   });
@@ -1241,6 +1271,7 @@ function bindDomEvents() {
       appState.selectedTripId = created.id;
       appState.modal = null;
       updateSceneFromTrip(created);
+      renderModalRoot();
       render();
       loadBackupsForSelectedTrip();
       showToast(`Now watching Train ${trainNo} → ${destCity}`);
@@ -1253,6 +1284,7 @@ function bindDomEvents() {
       appState.trips = [localFallback, ...appState.trips];
       appState.selectedTripId = localFallback.id;
       appState.modal = null;
+      renderModalRoot();
       render();
       showToast(`Added Train ${trainNo} locally.`);
     }
@@ -1312,11 +1344,23 @@ async function bootstrap() {
         appState.allTrains = idxRes.trains;
         appState.catalogTotal = Number(idxRes.count || idxRes.trains.length);
         const cap = document.getElementById('train-count-caption');
-        if (cap) cap.textContent = `${appState.catalogTotal.toLocaleString('en-IN')} trains indexed`;
+        if (cap) cap.textContent = `${appState.catalogTotal.toLocaleString('en-IN')} trains loaded`;
         if (appState.modal === 'add_trip') renderTrainDropdownItems();
       }
     })
-    .catch(() => {});
+    .catch(() => {
+      api
+        .searchTrains('', 300)
+        .then((catRes) => {
+          if (Array.isArray(catRes?.trains)) {
+            appState.trainResults = catRes.trains;
+            const cap = document.getElementById('train-count-caption');
+            if (cap) cap.textContent = `${catRes.trains.length} trains ready`;
+            if (appState.modal === 'add_trip') renderTrainDropdownItems();
+          }
+        })
+        .catch(() => {});
+    });
 
   try {
     const res = await api.listTrips();

@@ -9,7 +9,7 @@ const sameOrigin =
   !window.location.hostname.includes('127.0.0.1')
     ? window.location.origin
     : '';
-const API_BASE = (sameOrigin || envBase || 'http://localhost:8000').replace(/\/$/, '');
+const API_BASE = (envBase || sameOrigin || 'http://localhost:8000').replace(/\/$/, '');
 
 const SESSION_KEY = 'fog_mode_session_v1';
 const DEFAULT_TIMEOUT_MS = 28000;

@@ -88,8 +88,8 @@ export async function initWinterScene(canvas) {
     const dist = 28; // plane at z = -12, camera at z = 16
     const visH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * dist;
     const visW = visH * camera.aspect;
-    // Slight overscale (1.09) so mouse-follow parallax never exposes canvas edges
-    const coverScale = 1.09;
+    // Fit backdrop edge-to-edge cleanly without movement
+    const coverScale = 1.005;
     let w = visW * coverScale;
     let h = w / imgAspect;
     if (h < visH * coverScale) {
@@ -217,19 +217,14 @@ export async function initWinterScene(canvas) {
     state.smoothNdc.lerp(state.pointerNdc, 0.065);
     state.mistOpacity += (state.targetMistOpacity - state.mistOpacity) * 0.04;
 
-    // Gentle mouse-follow 3D camera parallax over the exact winter forest & rails
-    camera.position.x = baseCamPos.x + state.smoothNdc.x * 0.72;
-    camera.position.y = baseCamPos.y + state.smoothNdc.y * 0.42;
-    camera.lookAt(state.smoothNdc.x * 0.25, state.smoothNdc.y * 0.15, -12);
-
-    // Subtle background plane counter-drift for rich depth perception
-    bgGroup.rotation.y = state.smoothNdc.x * 0.018;
-    bgGroup.rotation.x = -state.smoothNdc.y * 0.012;
+    // Lock camera and backdrop steady (no whole-screen cursor tilt/pan)
+    camera.position.copy(baseCamPos);
+    camera.lookAt(0, 0, -12);
 
     // Drift fog wisps gently across the valley
     for (const sp of mistSprites) {
       const { baseX, speed, phase } = sp.userData;
-      sp.position.x = baseX + Math.sin(elapsed * speed + phase) * 2.6 + state.smoothNdc.x * 0.9;
+      sp.position.x = baseX + Math.sin(elapsed * speed + phase) * 2.4;
       sp.material.opacity = state.mistOpacity;
     }
 
