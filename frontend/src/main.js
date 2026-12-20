@@ -888,7 +888,7 @@ function render() {
             appState.auth
               ? `
                 <div class="account-pill">
-                  <span>${esc(appState.auth.masked_email || appState.auth.email || appState.auth.masked_phone || 'Signed In')}</span>
+                  <span class="account-email-text" title="${esc(appState.auth.email || appState.auth.masked_email || '')}">${esc(appState.auth.masked_email || appState.auth.email || appState.auth.masked_phone || 'Signed In')}</span>
                   <button type="button" class="account-action-link" id="btn-signout-auth">Sign out</button>
                 </div>
               `

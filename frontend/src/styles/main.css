@@ -68,7 +68,7 @@ body {
 }
 
 .fog-shell {
-  max-width: 1360px;
+  max-width: 1460px;
   margin: 0 auto;
   padding: 16px 20px 28px;
   display: flex;
@@ -101,18 +101,19 @@ body {
 
 /* ---------- Top Navbar ---------- */
 .fog-topbar {
-  padding: 10px 14px;
+  padding: 9px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 10px;
+  flex-wrap: nowrap;
 }
 
 .fog-brand {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
+  flex-shrink: 0;
   text-decoration: none;
   color: inherit;
 }
@@ -161,35 +162,36 @@ body {
 .fog-density-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 12px;
+  gap: 6px;
+  padding: 6px 10px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.66);
   border: 1px solid rgba(255, 255, 255, 0.9);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #334155;
   white-space: nowrap;
+  flex-shrink: 1;
 }
 
 .fog-scenario-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 13px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
   background: rgba(226, 236, 247, 0.68);
   border: 1px solid rgba(255, 255, 255, 0.85);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .fog-tab-btn {
   border: none;
   background: transparent;
-  padding: 7px 11px;
+  padding: 6px 10px;
   border-radius: 9px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #334155;
   cursor: pointer;
@@ -212,6 +214,12 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+.fog-top-actions .btn-primary {
+  padding: 8px 13px;
+  font-size: 12.5px;
 }
 
 /* ---------- Buttons ---------- */
@@ -1161,13 +1169,23 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 11px;
+  padding: 7px 11px;
   border-radius: 11px;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.95);
   font-size: 12px;
   font-weight: 700;
   color: var(--ink);
+  white-space: nowrap;
+}
+
+.account-email-text {
+  max-width: 125px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
 }
 
 .account-action-link {
@@ -1197,6 +1215,22 @@ body {
 }
 
 /* ---------- Responsive ---------- */
+@media (max-width: 1260px) {
+  .fog-density-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .fog-topbar {
+    flex-wrap: wrap;
+  }
+
+  .fog-scenario-tabs {
+    flex-wrap: wrap;
+  }
+}
+
 @media (max-width: 980px) {
   .fog-grid {
     grid-template-columns: 1fr;
