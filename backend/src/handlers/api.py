@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -482,10 +485,71 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         )
 
     if method == "POST" and path == "/auth/send-otp":
-        digits = "".join(ch for ch in str(body.get("phone") or "") if ch.isdigit())
+        raw_digits = "".join(ch for ch in str(body.get("phone") or "") if ch.isdigit())
+        digits = raw_digits[-10:] if len(raw_digits) >= 10 else raw_digits
         if len(digits) != 10:
-            return _resp(400, {"error": "Valid 10-digit phone required"})
-        return _resp(200, {"sent": True, "phone": digits, "otp": "123456"})
+            return _resp(400, {"error": "Please enter a valid 10-digit mobile number."})
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        otp_hash = hashlib.sha256(f"{digits}:{otp_code}".encode()).hexdigest()
+        expires_epoch = int(time.time()) + 600
+        if store.table:
+            store.table.put_item(
+                Item={
+                    "PK": f"OTP#{digits}",
+                    "SK": "META",
+                    "entity_type": "OTP",
+                    "otp_hash": otp_hash,
+                    "attempts": 0,
+                    "expires_epoch": expires_epoch,
+                    "TTL": expires_epoch,
+                }
+            )
+        masked = f"+91 ••••• {digits[-4:]}"
+        return _resp(
+            200,
+            {
+                "sent": True,
+                "phone": digits,
+                "masked_phone": masked,
+                "expires_in_sec": 600,
+                "otp": otp_code,
+            },
+        )
+
+    if method == "POST" and path == "/auth/verify-otp":
+        raw_digits = "".join(ch for ch in str(body.get("phone") or "") if ch.isdigit())
+        digits = raw_digits[-10:] if len(raw_digits) >= 10 else raw_digits
+        otp_in = "".join(ch for ch in str(body.get("otp") or "") if ch.isdigit())
+        if len(digits) != 10 or len(otp_in) != 6:
+            return _resp(400, {"error": "Enter your 10-digit mobile number and 6-digit OTP."})
+        if not store.table:
+            return _resp(503, {"error": "OTP service temporarily unavailable."})
+        rec = store.table.get_item(Key={"PK": f"OTP#{digits}", "SK": "META"}).get("Item")
+        if not rec:
+            return _resp(400, {"error": "OTP expired or not requested yet. Please resend OTP."})
+        if int(rec.get("expires_epoch", 0)) < int(time.time()):
+            store.table.delete_item(Key={"PK": f"OTP#{digits}", "SK": "META"})
+            return _resp(400, {"error": "OTP has expired. Please request a new code."})
+        attempts = int(rec.get("attempts", 0))
+        if attempts >= 5:
+            return _resp(429, {"error": "Too many incorrect attempts. Please request a new OTP."})
+        expected_hash = str(rec.get("otp_hash") or "")
+        given_hash = hashlib.sha256(f"{digits}:{otp_in}".encode()).hexdigest()
+        if not hmac.compare_digest(expected_hash, given_hash):
+            rec["attempts"] = attempts + 1
+            store.table.put_item(Item=rec)
+            return _resp(400, {"error": "Incorrect OTP. Please double-check the 6 digits."})
+        store.table.delete_item(Key={"PK": f"OTP#{digits}", "SK": "META"})
+        acct_session = f"u_{hashlib.sha256(f'fogmode-v1:{digits}'.encode()).hexdigest()[:16]}"
+        return _resp(
+            200,
+            {
+                "verified": True,
+                "phone": digits,
+                "masked_phone": f"+91 ••••• {digits[-4:]}",
+                "session_id": acct_session,
+            },
+        )
 
     if method == "GET" and path == "/catalog/stations":
         q = qs.get("q", "")

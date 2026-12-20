@@ -432,6 +432,48 @@ class FogModeHandlerTests(unittest.TestCase):
             self.assertEqual(get_sh["statusCode"], 200)
             self.assertEqual(json.loads(get_sh["body"])["trip_id"], tid)
 
+    def test_mobile_otp_send_and_verify(self) -> None:
+        import handlers.api as api
+
+        fake = _make_fake_store()
+        with patch.object(api, "store", fake):
+            send_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "POST"}},
+                    "rawPath": "/auth/send-otp",
+                    "body": json.dumps({"phone": "+91 9876543210"}),
+                },
+                None,
+            )
+            self.assertEqual(send_resp["statusCode"], 200)
+            sent_body = json.loads(send_resp["body"])
+            self.assertTrue(sent_body["sent"])
+            otp_code = sent_body["otp"]
+            self.assertEqual(len(otp_code), 6)
+
+            bad_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "POST"}},
+                    "rawPath": "/auth/verify-otp",
+                    "body": json.dumps({"phone": "9876543210", "otp": "000000"}),
+                },
+                None,
+            )
+            self.assertEqual(bad_resp["statusCode"], 400)
+
+            ok_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "POST"}},
+                    "rawPath": "/auth/verify-otp",
+                    "body": json.dumps({"phone": "9876543210", "otp": otp_code}),
+                },
+                None,
+            )
+            self.assertEqual(ok_resp["statusCode"], 200)
+            ok_body = json.loads(ok_resp["body"])
+            self.assertTrue(ok_body["verified"])
+            self.assertTrue(ok_body["session_id"].startswith("u_"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,11 +12,50 @@ const sameOrigin =
 const API_BASE = (envBase || sameOrigin || 'http://localhost:8000').replace(/\/$/, '');
 
 const SESSION_KEY = 'fog_mode_session_v1';
+const AUTH_KEY = 'fog_mode_auth_v1';
 const DEFAULT_TIMEOUT_MS = 28000;
 let _allTrainsIndexPromise = null;
 
+export function getAuthState() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(AUTH_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthState(auth) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (auth) {
+      window.localStorage.setItem(AUTH_KEY, JSON.stringify(auth));
+      if (auth.session_id) window.localStorage.setItem(SESSION_KEY, auth.session_id);
+    } else {
+      window.localStorage.removeItem(AUTH_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearAuthState() {
+  setAuthState(null);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const guestSid = `fog_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+      window.localStorage.setItem(SESSION_KEY, guestSid);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getSessionId() {
   try {
+    const auth = getAuthState();
+    if (auth?.session_id) return auth.session_id;
     if (typeof window === 'undefined' || !window.localStorage) return 'web-public';
     let sid = window.localStorage.getItem(SESSION_KEY);
     if (!sid) {
@@ -354,13 +393,26 @@ export async function triggerWakeupCall(payload) {
   });
 }
 
+export async function verifyOtp(phone, otp) {
+  const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+  const cleanOtp = String(otp || '').replace(/\D/g, '').slice(0, 6);
+  return request('/auth/verify-otp', {
+    method: 'POST',
+    body: { phone: cleanPhone, otp: cleanOtp },
+  });
+}
+
 export const api = {
   baseUrl: API_BASE,
   getSessionId,
+  getAuthState,
+  setAuthState,
+  clearAuthState,
   normalizeTrip,
   normalizeEvaluation,
   healthCheck,
   sendOtp,
+  verifyOtp,
   listTrips,
   createTrip,
   createFromScenario,

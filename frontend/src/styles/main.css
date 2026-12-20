@@ -975,6 +975,159 @@ body {
   margin-right: 8px;
 }
 
+/* ---------- Mobile OTP Auth Gate ---------- */
+.auth-gate-wrap {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px 16px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 430px;
+  padding: 28px 26px;
+}
+
+.auth-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.auth-title {
+  margin: 0;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.auth-sub {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.phone-input-group {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  border-radius: 13px;
+  border: 1px solid #cbd5e1;
+  background: rgba(255, 255, 255, 0.92);
+  overflow: hidden;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.phone-input-group:focus-within {
+  border-color: #3b5bdb;
+  box-shadow: 0 0 0 3px rgba(59, 91, 219, 0.16);
+}
+
+.country-pill {
+  padding: 11px 13px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  background: #f1f5f9;
+  border-right: 1px solid #cbd5e1;
+  user-select: none;
+}
+
+.phone-input-clean {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 11px 14px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.phone-input-clean:focus {
+  outline: none;
+}
+
+.otp-digit-grid {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.otp-box {
+  height: 48px;
+  width: 100%;
+  text-align: center;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 19px;
+  font-weight: 800;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+}
+
+.otp-box:focus {
+  outline: none;
+  border-color: #3b5bdb;
+  box-shadow: 0 0 0 3px rgba(59, 91, 219, 0.16);
+}
+
+.otp-demo-pill {
+  margin-top: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px dashed rgba(59, 91, 219, 0.45);
+  background: rgba(239, 246, 255, 0.85);
+  color: #1d4ed8;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.otp-demo-pill:hover {
+  background: rgba(219, 234, 254, 0.92);
+}
+
+.auth-err {
+  margin-top: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.account-action-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #2563eb;
+  cursor: pointer;
+}
+
 /* ---------- Toast ---------- */
 .fog-toast {
   position: fixed;

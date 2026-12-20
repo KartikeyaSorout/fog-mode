@@ -69,6 +69,15 @@ const appState = {
   toastTimer: null,
   sceneCtrl: null,
   arcTrainLoopId: 0,
+  auth: api.getAuthState(),
+  authScreen: api.getAuthState() ? 'done' : 'phone', // 'phone' | 'otp' | 'done'
+  authPhone: api.getAuthState()?.phone || '',
+  authOtpDigits: ['', '', '', '', '', ''],
+  authDemoOtp: '',
+  authErr: '',
+  authBusy: false,
+  otpCooldown: 0,
+  otpTimerId: 0,
 };
 
 function esc(value) {
@@ -517,9 +526,295 @@ function renderModalRoot() {
   bindModalEvents();
 }
 
+function startOtpCooldown() {
+  clearInterval(appState.otpTimerId);
+  appState.otpCooldown = 30;
+  appState.otpTimerId = setInterval(() => {
+    appState.otpCooldown = Math.max(0, appState.otpCooldown - 1);
+    const btn = document.getElementById('btn-resend-otp');
+    if (btn) {
+      btn.disabled = appState.otpCooldown > 0;
+      btn.textContent = appState.otpCooldown > 0 ? `Resend OTP in ${appState.otpCooldown}s` : 'Resend OTP';
+    }
+    if (appState.otpCooldown === 0) clearInterval(appState.otpTimerId);
+  }, 1000);
+}
+
+async function reloadUserTrips() {
+  try {
+    const res = await api.listTrips();
+    const list = Array.isArray(res) ? res : res?.trips || [];
+    if (list.length > 0) {
+      appState.trips = list.map(normalizeTrip);
+      appState.selectedTripId = appState.trips[0].id;
+    } else {
+      const scRes = await api.createFromScenario('silent_fog_trap');
+      if (scRes?.trip) {
+        const seeded = normalizeTrip(scRes.trip);
+        appState.trips = [seeded];
+        appState.selectedTripId = seeded.id;
+      }
+    }
+  } catch {
+    // Keep existing/fallback trip cleanly
+  }
+  updateSceneFromTrip(getSelectedTrip());
+  render();
+  loadBackupsForSelectedTrip();
+}
+
+function renderAuthGate(shellRoot) {
+  const isOtpStep = appState.authScreen === 'otp';
+  const maskedPhone = appState.authPhone ? `+91 ••••• ${appState.authPhone.slice(-4)}` : '+91';
+
+  shellRoot.innerHTML = `
+    <div class="auth-gate-wrap">
+      <section class="glass-panel auth-card">
+        <div class="auth-header">
+          <div class="fog-logo-box" aria-hidden="true">
+            <svg class="logo-train-anim" width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <rect x="4" y="4" width="16" height="13" rx="4" fill="#2563eb" fill-opacity="0.16" stroke="#2563eb" stroke-width="1.8"/>
+              <path d="M7 10h10M8.5 14h.01M15.5 14h.01M8 19l-2 2M16 19l2 2" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="fog-brand-title">Fog Mode</h1>
+            <p class="fog-brand-sub">Winter Connection Guard</p>
+          </div>
+        </div>
+
+        ${
+          !isOtpStep
+            ? `
+              <h2 class="auth-title">Sign in with mobile</h2>
+              <p class="auth-sub">Sync your journeys across devices and get timely refund cutoff &amp; backup seat alerts.</p>
+
+              <form id="auth-phone-form">
+                <div class="phone-input-group">
+                  <span class="country-pill">+91</span>
+                  <input
+                    id="auth-phone-input"
+                    class="phone-input-clean"
+                    type="tel"
+                    inputmode="numeric"
+                    maxlength="10"
+                    placeholder="98765 43210"
+                    value="${esc(appState.authPhone)}"
+                    autocomplete="tel"
+                    required
+                  />
+                </div>
+
+                ${appState.authErr ? `<div class="auth-err">${esc(appState.authErr)}</div>` : ''}
+
+                <button type="submit" id="btn-send-otp" class="btn-primary" style="width: 100%; margin-top: 16px; padding: 12px;" ${appState.authBusy ? 'disabled' : ''}>
+                  ${appState.authBusy ? 'Sending OTP...' : 'Send 6-Digit OTP'}
+                </button>
+              </form>
+
+              <button type="button" id="btn-guest-skip" class="btn-frosted" style="width: 100%; margin-top: 10px;">
+                Continue as Guest
+              </button>
+            `
+            : `
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <h2 class="auth-title">Enter OTP</h2>
+                <button type="button" id="btn-change-phone" class="account-action-link">Change number</button>
+              </div>
+              <p class="auth-sub">Sent to <strong>${esc(maskedPhone)}</strong>. Valid for 10 minutes.</p>
+
+              <form id="auth-otp-form">
+                <div class="otp-digit-grid" id="otp-digit-grid">
+                  ${appState.authOtpDigits
+                    .map(
+                      (d, i) => `
+                      <input
+                        class="otp-box"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="1"
+                        data-otp-idx="${i}"
+                        value="${esc(d)}"
+                        aria-label="OTP digit ${i + 1}"
+                      />
+                    `
+                    )
+                    .join('')}
+                </div>
+
+                ${
+                  appState.authDemoOtp
+                    ? `<button type="button" id="btn-fill-demo-otp" class="otp-demo-pill">OTP Code: ${esc(appState.authDemoOtp)} (tap to auto-fill)</button>`
+                    : ''
+                }
+
+                ${appState.authErr ? `<div class="auth-err">${esc(appState.authErr)}</div>` : ''}
+
+                <button type="submit" id="btn-verify-otp" class="btn-primary" style="width: 100%; margin-top: 16px; padding: 12px;" ${appState.authBusy ? 'disabled' : ''}>
+                  ${appState.authBusy ? 'Verifying...' : 'Verify & Open Trips'}
+                </button>
+              </form>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-top: 12px;">
+                <button type="button" id="btn-resend-otp" class="account-action-link" ${appState.otpCooldown > 0 ? 'disabled' : ''}>
+                  ${appState.otpCooldown > 0 ? `Resend OTP in ${appState.otpCooldown}s` : 'Resend OTP'}
+                </button>
+                <button type="button" id="btn-guest-skip" class="account-action-link" style="color: var(--ink-muted);">
+                  Skip as Guest
+                </button>
+              </div>
+            `
+        }
+      </section>
+    </div>
+  `;
+
+  bindAuthEvents();
+}
+
+function bindAuthEvents() {
+  const sendCode = async (digits) => {
+    appState.authBusy = true;
+    appState.authErr = '';
+    render();
+    try {
+      const res = await api.sendOtp(digits);
+      appState.authPhone = res?.phone || digits;
+      appState.authDemoOtp = res?.otp ? String(res.otp) : '';
+      appState.authOtpDigits = ['', '', '', '', '', ''];
+      appState.authScreen = 'otp';
+      startOtpCooldown();
+      showToast(`OTP sent to +91 ${appState.authPhone}`);
+    } catch (err) {
+      appState.authErr = err?.message || 'Could not send OTP. Please check your mobile number.';
+    } finally {
+      appState.authBusy = false;
+      render();
+      document.querySelector('[data-otp-idx="0"]')?.focus();
+    }
+  };
+
+  document.getElementById('auth-phone-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = document.getElementById('auth-phone-input')?.value || '';
+    const digits = raw.replace(/\D/g, '').slice(-10);
+    appState.authPhone = digits;
+    if (digits.length !== 10) {
+      appState.authErr = 'Please enter a valid 10-digit Indian mobile number.';
+      render();
+      return;
+    }
+    await sendCode(digits);
+  });
+
+  document.getElementById('btn-guest-skip')?.addEventListener('click', () => {
+    clearInterval(appState.otpTimerId);
+    appState.authErr = '';
+    appState.authScreen = 'done';
+    render();
+  });
+
+  document.getElementById('btn-change-phone')?.addEventListener('click', () => {
+    clearInterval(appState.otpTimerId);
+    appState.authErr = '';
+    appState.authScreen = 'phone';
+    render();
+  });
+
+  document.getElementById('btn-resend-otp')?.addEventListener('click', async () => {
+    if (appState.otpCooldown > 0 || !appState.authPhone) return;
+    await sendCode(appState.authPhone);
+  });
+
+  document.getElementById('btn-fill-demo-otp')?.addEventListener('click', () => {
+    const code = String(appState.authDemoOtp || '').replace(/\D/g, '').slice(0, 6);
+    if (code.length === 6) {
+      appState.authOtpDigits = code.split('');
+      document.querySelectorAll('.otp-box').forEach((inp, idx) => {
+        inp.value = appState.authOtpDigits[idx] || '';
+      });
+    }
+  });
+
+  const boxes = Array.from(document.querySelectorAll('.otp-box'));
+  boxes.forEach((box, idx) => {
+    box.addEventListener('input', (e) => {
+      const val = e.target.value.replace(/\D/g, '');
+      if (val.length > 1) {
+        const chars = val.slice(0, 6).split('');
+        chars.forEach((ch, cIdx) => {
+          appState.authOtpDigits[cIdx] = ch;
+          if (boxes[cIdx]) boxes[cIdx].value = ch;
+        });
+        boxes[Math.min(5, chars.length - 1)]?.focus();
+        return;
+      }
+      appState.authOtpDigits[idx] = val;
+      box.value = val;
+      if (val && boxes[idx + 1]) boxes[idx + 1].focus();
+    });
+
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace' && !box.value && boxes[idx - 1]) {
+        boxes[idx - 1].focus();
+      }
+    });
+
+    box.addEventListener('paste', (e) => {
+      const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 6);
+      if (pasted) {
+        e.preventDefault();
+        pasted.split('').forEach((ch, cIdx) => {
+          appState.authOtpDigits[cIdx] = ch;
+          if (boxes[cIdx]) boxes[cIdx].value = ch;
+        });
+        boxes[Math.min(5, pasted.length - 1)]?.focus();
+      }
+    });
+  });
+
+  document.getElementById('auth-otp-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = appState.authOtpDigits.join('');
+    if (code.length !== 6) {
+      appState.authErr = 'Please enter all 6 digits of your OTP.';
+      render();
+      return;
+    }
+    appState.authBusy = true;
+    appState.authErr = '';
+    render();
+    try {
+      const res = await api.verifyOtp(appState.authPhone, code);
+      clearInterval(appState.otpTimerId);
+      const authObj = {
+        phone: res.phone || appState.authPhone,
+        masked_phone: res.masked_phone || `+91 ••••• ${appState.authPhone.slice(-4)}`,
+        session_id: res.session_id,
+      };
+      api.setAuthState(authObj);
+      appState.auth = authObj;
+      appState.authScreen = 'done';
+      showToast(`Signed in as ${authObj.masked_phone}`);
+      await reloadUserTrips();
+    } catch (err) {
+      appState.authErr = err?.message || 'Verification failed. Please check the OTP code.';
+      appState.authBusy = false;
+      render();
+    } finally {
+      appState.authBusy = false;
+    }
+  });
+}
+
 function render() {
   const { shellRoot } = ensureRootContainers();
   if (!shellRoot) return;
+
+  if (appState.authScreen !== 'done') {
+    renderAuthGate(shellRoot);
+    return;
+  }
 
   const trip = getSelectedTrip();
   const s = buildHeroStrings(trip);
@@ -567,6 +862,16 @@ function render() {
             <span>+</span>
             <span>Check My Trip</span>
           </button>
+          ${
+            appState.auth
+              ? `
+                <div class="account-pill">
+                  <span>${esc(appState.auth.masked_phone || `+91 ••••• ${String(appState.auth.phone || '').slice(-4)}`)}</span>
+                  <button type="button" class="account-action-link" id="btn-signout-auth">Sign out</button>
+                </div>
+              `
+              : `<button type="button" class="btn-frosted" id="btn-open-login">Sign In</button>`
+          }
         </div>
       </header>
 
@@ -1111,6 +1416,23 @@ function bindShellEvents() {
   });
 
   // Open + Check My Trip modal
+  document.getElementById('btn-open-login')?.addEventListener('click', () => {
+    appState.authErr = '';
+    appState.authScreen = 'phone';
+    render();
+  });
+
+  document.getElementById('btn-signout-auth')?.addEventListener('click', async () => {
+    api.clearAuthState();
+    appState.auth = null;
+    appState.authOtpDigits = ['', '', '', '', '', ''];
+    appState.authDemoOtp = '';
+    appState.authErr = '';
+    appState.authScreen = 'phone';
+    showToast('Signed out.');
+    render();
+  });
+
   document.getElementById('btn-open-add-trip')?.addEventListener('click', async () => {
     appState.modal = 'add_trip';
     appState.trainRenderLimit = 80;
@@ -1362,28 +1684,7 @@ async function bootstrap() {
         .catch(() => {});
     });
 
-  try {
-    const res = await api.listTrips();
-    const list = Array.isArray(res) ? res : res?.trips || [];
-    if (list.length > 0) {
-      appState.trips = list.map(normalizeTrip);
-      appState.selectedTripId = appState.trips[0].id;
-    } else {
-      // Seed clean initial demo scenario in this browser's session
-      const scRes = await api.createFromScenario('silent_fog_trap');
-      if (scRes?.trip) {
-        const seeded = normalizeTrip(scRes.trip);
-        appState.trips = [seeded];
-        appState.selectedTripId = seeded.id;
-      }
-    }
-  } catch {
-    // Keep FALLBACK_TRIP smoothly if offline
-  }
-
-  updateSceneFromTrip(getSelectedTrip());
-  render();
-  loadBackupsForSelectedTrip();
+  await reloadUserTrips();
 }
 
 bootstrap();
