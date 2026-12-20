@@ -39,8 +39,11 @@ sns = get_boto_client("sns")
 s3_client = get_boto_client("s3")
 scheduler = get_boto_client("scheduler")
 lambda_client = get_boto_client("lambda")
+cognito = get_boto_client("cognito-idp")
 
 TOPIC_ARN = os.environ.get("ALERTS_TOPIC_ARN", "")
+COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID", "").strip()
+COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID", "").strip()
 DECISION_FN_ARN = os.environ.get("DECISION_FN_ARN", "")
 DISPATCHER_FN_ARN = os.environ.get("DISPATCHER_FN_ARN", "")
 SCHEDULER_ROLE_ARN = os.environ.get("SCHEDULER_ROLE_ARN", "")
@@ -485,10 +488,104 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         )
 
     if method == "POST" and path == "/auth/send-otp":
+        email = str(body.get("email") or "").strip().lower()
+        if email:
+            if "@" not in email or "." not in email.split("@")[-1] or len(email) > 254:
+                return _resp(400, {"error": "Please enter a valid email address."})
+            local_part, dom = email.split("@", 1)
+            masked_email = f"{local_part[:2]}{'•' * max(2, len(local_part) - 2)}@{dom}"
+            if cognito and COGNITO_USER_POOL_ID and COGNITO_CLIENT_ID:
+                try:
+                    try:
+                        cognito.admin_get_user(UserPoolId=COGNITO_USER_POOL_ID, Username=email)
+                    except ClientError as exc:
+                        if exc.response.get("Error", {}).get("Code") != "UserNotFoundException":
+                            raise
+                        cognito.admin_create_user(
+                            UserPoolId=COGNITO_USER_POOL_ID,
+                            Username=email,
+                            UserAttributes=[
+                                {"Name": "email", "Value": email},
+                                {"Name": "email_verified", "Value": "true"},
+                            ],
+                            MessageAction="SUPPRESS",
+                        )
+                        cognito.admin_set_user_password(
+                            UserPoolId=COGNITO_USER_POOL_ID,
+                            Username=email,
+                            Password=f"Fog_{secrets.token_urlsafe(18)}9A!",
+                            Permanent=True,
+                        )
+                    auth_resp = cognito.initiate_auth(
+                        ClientId=COGNITO_CLIENT_ID,
+                        AuthFlow="USER_AUTH",
+                        AuthParameters={"USERNAME": email, "PREFERRED_CHALLENGE": "EMAIL_OTP"},
+                    )
+                    cog_session = auth_resp.get("Session") or ""
+                    expires_epoch = int(time.time()) + 600
+                    if store.table:
+                        store.table.put_item(
+                            Item={
+                                "PK": f"EOTP#{email}",
+                                "SK": "META",
+                                "entity_type": "EOTP",
+                                "cognito_session": cog_session,
+                                "expires_epoch": expires_epoch,
+                                "TTL": expires_epoch,
+                            }
+                        )
+                    return _resp(
+                        200,
+                        {
+                            "sent": True,
+                            "mode": "email",
+                            "delivery": "cognito-email",
+                            "email": email,
+                            "masked_email": masked_email,
+                            "expires_in_sec": 600,
+                            "message": f"Real-time verification code sent to {email}. Check your inbox (and spam folder).",
+                        },
+                    )
+                except ClientError as exc:
+                    code = exc.response.get("Error", {}).get("Code", "")
+                    msg = exc.response.get("Error", {}).get("Message", str(exc))
+                    if code == "LimitExceededException":
+                        return _resp(429, {"error": "Daily email OTP limit reached for now. Please try Guest mode or retry shortly."})
+                    return _resp(400, {"error": f"Could not send OTP email ({code}): {msg}"})
+
+            # Fallback local preview when Cognito env vars are absent (unit tests / local dev)
+            otp_code = f"{secrets.randbelow(900000) + 100000}"
+            otp_hash = hashlib.sha256(f"{email}:{otp_code}".encode()).hexdigest()
+            expires_epoch = int(time.time()) + 600
+            if store.table:
+                store.table.put_item(
+                    Item={
+                        "PK": f"EOTP#{email}",
+                        "SK": "META",
+                        "entity_type": "EOTP",
+                        "otp_hash": otp_hash,
+                        "attempts": 0,
+                        "expires_epoch": expires_epoch,
+                        "TTL": expires_epoch,
+                    }
+                )
+            return _resp(
+                200,
+                {
+                    "sent": True,
+                    "mode": "email",
+                    "delivery": "local-preview",
+                    "email": email,
+                    "masked_email": masked_email,
+                    "expires_in_sec": 600,
+                    "otp": otp_code,
+                },
+            )
+
         raw_digits = "".join(ch for ch in str(body.get("phone") or "") if ch.isdigit())
         digits = raw_digits[-10:] if len(raw_digits) >= 10 else raw_digits
         if len(digits) != 10:
-            return _resp(400, {"error": "Please enter a valid 10-digit mobile number."})
+            return _resp(400, {"error": "Please enter a valid email address or 10-digit mobile number."})
         otp_code = f"{secrets.randbelow(900000) + 100000}"
         otp_hash = hashlib.sha256(f"{digits}:{otp_code}".encode()).hexdigest()
         expires_epoch = int(time.time()) + 600
@@ -509,6 +606,7 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             200,
             {
                 "sent": True,
+                "mode": "phone",
                 "phone": digits,
                 "masked_phone": masked,
                 "expires_in_sec": 600,
@@ -517,9 +615,62 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         )
 
     if method == "POST" and path == "/auth/verify-otp":
+        email = str(body.get("email") or "").strip().lower()
+        otp_in = "".join(ch for ch in str(body.get("otp") or "") if ch.isdigit())
+        if email:
+            if "@" not in email or len(otp_in) < 6 or len(otp_in) > 8:
+                return _resp(400, {"error": "Enter your email address and verification code."})
+            if not store.table:
+                return _resp(503, {"error": "OTP service temporarily unavailable."})
+            rec = store.table.get_item(Key={"PK": f"EOTP#{email}", "SK": "META"}).get("Item")
+            if not rec:
+                return _resp(400, {"error": "Verification code expired or not requested yet. Please resend."})
+            if int(rec.get("expires_epoch", 0)) < int(time.time()):
+                store.table.delete_item(Key={"PK": f"EOTP#{email}", "SK": "META"})
+                return _resp(400, {"error": "Verification code expired. Please request a new one."})
+            local_part, dom = email.split("@", 1)
+            masked_email = f"{local_part[:2]}{'•' * max(2, len(local_part) - 2)}@{dom}"
+            if rec.get("cognito_session") and cognito and COGNITO_CLIENT_ID:
+                try:
+                    chal_resp = cognito.respond_to_auth_challenge(
+                        ClientId=COGNITO_CLIENT_ID,
+                        ChallengeName="EMAIL_OTP",
+                        Session=str(rec["cognito_session"]),
+                        ChallengeResponses={"USERNAME": email, "EMAIL_OTP_CODE": otp_in},
+                    )
+                    if not chal_resp.get("AuthenticationResult"):
+                        return _resp(400, {"error": "Verification did not complete. Please try again."})
+                except ClientError as exc:
+                    code = exc.response.get("Error", {}).get("Code", "")
+                    if code == "CodeMismatchException":
+                        return _resp(400, {"error": "Incorrect verification code. Please check your inbox."})
+                    if code == "ExpiredCodeException":
+                        return _resp(400, {"error": "Code expired. Click Resend Code to get a fresh email."})
+                    return _resp(400, {"error": f"Verification failed ({code})."})
+            else:
+                attempts = int(rec.get("attempts", 0))
+                if attempts >= 5:
+                    return _resp(429, {"error": "Too many incorrect attempts. Please resend code."})
+                expected_hash = str(rec.get("otp_hash") or "")
+                given_hash = hashlib.sha256(f"{email}:{otp_in}".encode()).hexdigest()
+                if not hmac.compare_digest(expected_hash, given_hash):
+                    rec["attempts"] = attempts + 1
+                    store.table.put_item(Item=rec)
+                    return _resp(400, {"error": "Incorrect verification code."})
+            store.table.delete_item(Key={"PK": f"EOTP#{email}", "SK": "META"})
+            acct_session = f"u_{hashlib.sha256(f'fogmode-email:{email}'.encode()).hexdigest()[:16]}"
+            return _resp(
+                200,
+                {
+                    "verified": True,
+                    "email": email,
+                    "masked_email": masked_email,
+                    "session_id": acct_session,
+                },
+            )
+
         raw_digits = "".join(ch for ch in str(body.get("phone") or "") if ch.isdigit())
         digits = raw_digits[-10:] if len(raw_digits) >= 10 else raw_digits
-        otp_in = "".join(ch for ch in str(body.get("otp") or "") if ch.isdigit())
         if len(digits) != 10 or len(otp_in) != 6:
             return _resp(400, {"error": "Enter your 10-digit mobile number and 6-digit OTP."})
         if not store.table:

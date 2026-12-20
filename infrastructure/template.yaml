@@ -416,6 +416,14 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub "${FrontendBucket.Arn}/*"
+              - Effect: Allow
+                Action:
+                  - cognito-idp:AdminCreateUser
+                  - cognito-idp:AdminGetUser
+                  - cognito-idp:AdminSetUserPassword
+                  - cognito-idp:InitiateAuth
+                  - cognito-idp:RespondToAuthChallenge
+                Resource: !GetAtt FogModeUserPool.Arn
 
   ApiFunction:
     Type: AWS::Lambda::Function
@@ -442,6 +450,8 @@ Resources:
           CATALOG_KEY: !Ref CatalogKey
           WEB_BUCKET: !Ref FrontendBucket
           ADMIN_API_KEY: !Ref AdminApiKey
+          COGNITO_USER_POOL_ID: !Ref FogModeUserPool
+          COGNITO_CLIENT_ID: !Ref FogModeUserPoolClient
 
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
@@ -492,6 +502,42 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*"
+
+  # ---------------------------------------------------------------------------
+  # 7B. Amazon Cognito Passwordless Email OTP Auth (Real-time Email OTP)
+  # ---------------------------------------------------------------------------
+  FogModeUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${ProjectName}-users"
+      UserPoolTier: ESSENTIALS
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      EmailConfiguration:
+        EmailSendingAccount: COGNITO_DEFAULT
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+        SignInPolicy:
+          AllowedFirstAuthFactors:
+            - PASSWORD
+            - EMAIL_OTP
+
+  FogModeUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub "${ProjectName}-web-client"
+      UserPoolId: !Ref FogModeUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
 
   # ---------------------------------------------------------------------------
   # 8. Frontend Hosting: S3 Static Website Hosting (Zero CloudFront needed)

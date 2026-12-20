@@ -70,9 +70,9 @@ const appState = {
   sceneCtrl: null,
   arcTrainLoopId: 0,
   auth: api.getAuthState(),
-  authScreen: api.getAuthState() ? 'done' : 'phone', // 'phone' | 'otp' | 'done'
-  authPhone: api.getAuthState()?.phone || '',
-  authOtpDigits: ['', '', '', '', '', ''],
+  authScreen: api.getAuthState() ? 'done' : 'email', // 'email' | 'otp' | 'done'
+  authEmail: api.getAuthState()?.email || '',
+  authOtpValue: '',
   authDemoOtp: '',
   authErr: '',
   authBusy: false,
@@ -565,7 +565,7 @@ async function reloadUserTrips() {
 
 function renderAuthGate(shellRoot) {
   const isOtpStep = appState.authScreen === 'otp';
-  const maskedPhone = appState.authPhone ? `+91 ••••• ${appState.authPhone.slice(-4)}` : '+91';
+  const emailDisplay = appState.authEmail || 'your inbox';
 
   shellRoot.innerHTML = `
     <div class="auth-gate-wrap">
@@ -586,29 +586,26 @@ function renderAuthGate(shellRoot) {
         ${
           !isOtpStep
             ? `
-              <h2 class="auth-title">Sign in with mobile</h2>
-              <p class="auth-sub">Sync your journeys across devices and get timely refund cutoff &amp; backup seat alerts.</p>
+              <h2 class="auth-title">Sign in with Email</h2>
+              <p class="auth-sub">We will send a real-time verification code to your inbox so your trips and cutoff alerts sync across devices.</p>
 
-              <form id="auth-phone-form">
-                <div class="phone-input-group">
-                  <span class="country-pill">+91</span>
-                  <input
-                    id="auth-phone-input"
-                    class="phone-input-clean"
-                    type="tel"
-                    inputmode="numeric"
-                    maxlength="10"
-                    placeholder="98765 43210"
-                    value="${esc(appState.authPhone)}"
-                    autocomplete="tel"
-                    required
-                  />
-                </div>
+              <form id="auth-email-form" style="margin-top: 16px;">
+                <label class="field-label" for="auth-email-input">Email address</label>
+                <input
+                  id="auth-email-input"
+                  class="field-control"
+                  type="email"
+                  placeholder="you@example.com"
+                  value="${esc(appState.authEmail)}"
+                  autocomplete="email"
+                  style="padding: 11px 14px; font-size: 15px;"
+                  required
+                />
 
                 ${appState.authErr ? `<div class="auth-err">${esc(appState.authErr)}</div>` : ''}
 
                 <button type="submit" id="btn-send-otp" class="btn-primary" style="width: 100%; margin-top: 16px; padding: 12px;" ${appState.authBusy ? 'disabled' : ''}>
-                  ${appState.authBusy ? 'Sending OTP...' : 'Send 6-Digit OTP'}
+                  ${appState.authBusy ? 'Sending verification email...' : 'Send OTP to Email'}
                 </button>
               </form>
 
@@ -618,33 +615,27 @@ function renderAuthGate(shellRoot) {
             `
             : `
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                <h2 class="auth-title">Enter OTP</h2>
-                <button type="button" id="btn-change-phone" class="account-action-link">Change number</button>
+                <h2 class="auth-title">Check your inbox</h2>
+                <button type="button" id="btn-change-email" class="account-action-link">Change email</button>
               </div>
-              <p class="auth-sub">Sent to <strong>${esc(maskedPhone)}</strong>. Valid for 10 minutes.</p>
+              <p class="auth-sub">Sent a real-time verification code to <strong>${esc(emailDisplay)}</strong>. Check Inbox &amp; Spam folder.</p>
 
               <form id="auth-otp-form">
-                <div class="otp-digit-grid" id="otp-digit-grid">
-                  ${appState.authOtpDigits
-                    .map(
-                      (d, i) => `
-                      <input
-                        class="otp-box"
-                        type="text"
-                        inputmode="numeric"
-                        maxlength="1"
-                        data-otp-idx="${i}"
-                        value="${esc(d)}"
-                        aria-label="OTP digit ${i + 1}"
-                      />
-                    `
-                    )
-                    .join('')}
-                </div>
+                <input
+                  id="auth-otp-input"
+                  class="otp-single-input"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="8"
+                  placeholder="••••••••"
+                  value="${esc(appState.authOtpValue)}"
+                  autocomplete="one-time-code"
+                  required
+                />
 
                 ${
                   appState.authDemoOtp
-                    ? `<button type="button" id="btn-fill-demo-otp" class="otp-demo-pill">OTP Code: ${esc(appState.authDemoOtp)} (tap to auto-fill)</button>`
+                    ? `<button type="button" id="btn-fill-demo-otp" class="otp-demo-pill">Preview Code: ${esc(appState.authDemoOtp)} (tap to fill)</button>`
                     : ''
                 }
 
@@ -657,7 +648,7 @@ function renderAuthGate(shellRoot) {
 
               <div style="display:flex; justify-content:space-between; align-items:center; margin-top: 12px;">
                 <button type="button" id="btn-resend-otp" class="account-action-link" ${appState.otpCooldown > 0 ? 'disabled' : ''}>
-                  ${appState.otpCooldown > 0 ? `Resend OTP in ${appState.otpCooldown}s` : 'Resend OTP'}
+                  ${appState.otpCooldown > 0 ? `Resend code in ${appState.otpCooldown}s` : 'Resend code'}
                 </button>
                 <button type="button" id="btn-guest-skip" class="account-action-link" style="color: var(--ink-muted);">
                   Skip as Guest
@@ -673,38 +664,37 @@ function renderAuthGate(shellRoot) {
 }
 
 function bindAuthEvents() {
-  const sendCode = async (digits) => {
+  const sendCode = async (emailAddr) => {
     appState.authBusy = true;
     appState.authErr = '';
     render();
     try {
-      const res = await api.sendOtp(digits);
-      appState.authPhone = res?.phone || digits;
+      const res = await api.sendOtp(emailAddr);
+      appState.authEmail = res?.email || emailAddr;
       appState.authDemoOtp = res?.otp ? String(res.otp) : '';
-      appState.authOtpDigits = ['', '', '', '', '', ''];
+      appState.authOtpValue = '';
       appState.authScreen = 'otp';
       startOtpCooldown();
-      showToast(`OTP sent to +91 ${appState.authPhone}`);
+      showToast(res?.message || `OTP sent to ${appState.authEmail}`);
     } catch (err) {
-      appState.authErr = err?.message || 'Could not send OTP. Please check your mobile number.';
+      appState.authErr = err?.message || 'Could not send email code. Please verify your email address.';
     } finally {
       appState.authBusy = false;
       render();
-      document.querySelector('[data-otp-idx="0"]')?.focus();
+      document.getElementById('auth-otp-input')?.focus();
     }
   };
 
-  document.getElementById('auth-phone-form')?.addEventListener('submit', async (e) => {
+  document.getElementById('auth-email-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const raw = document.getElementById('auth-phone-input')?.value || '';
-    const digits = raw.replace(/\D/g, '').slice(-10);
-    appState.authPhone = digits;
-    if (digits.length !== 10) {
-      appState.authErr = 'Please enter a valid 10-digit Indian mobile number.';
+    const emailVal = (document.getElementById('auth-email-input')?.value || '').trim().toLowerCase();
+    appState.authEmail = emailVal;
+    if (!emailVal || !emailVal.includes('@') || !emailVal.split('@')[1]?.includes('.')) {
+      appState.authErr = 'Please enter a valid email address.';
       render();
       return;
     }
-    await sendCode(digits);
+    await sendCode(emailVal);
   });
 
   document.getElementById('btn-guest-skip')?.addEventListener('click', () => {
@@ -714,70 +704,37 @@ function bindAuthEvents() {
     render();
   });
 
-  document.getElementById('btn-change-phone')?.addEventListener('click', () => {
+  document.getElementById('btn-change-email')?.addEventListener('click', () => {
     clearInterval(appState.otpTimerId);
     appState.authErr = '';
-    appState.authScreen = 'phone';
+    appState.authScreen = 'email';
     render();
   });
 
   document.getElementById('btn-resend-otp')?.addEventListener('click', async () => {
-    if (appState.otpCooldown > 0 || !appState.authPhone) return;
-    await sendCode(appState.authPhone);
+    if (appState.otpCooldown > 0 || !appState.authEmail) return;
+    await sendCode(appState.authEmail);
   });
 
   document.getElementById('btn-fill-demo-otp')?.addEventListener('click', () => {
-    const code = String(appState.authDemoOtp || '').replace(/\D/g, '').slice(0, 6);
-    if (code.length === 6) {
-      appState.authOtpDigits = code.split('');
-      document.querySelectorAll('.otp-box').forEach((inp, idx) => {
-        inp.value = appState.authOtpDigits[idx] || '';
-      });
+    const code = String(appState.authDemoOtp || '').replace(/\D/g, '').slice(0, 8);
+    if (code) {
+      appState.authOtpValue = code;
+      const inp = document.getElementById('auth-otp-input');
+      if (inp) inp.value = code;
     }
   });
 
-  const boxes = Array.from(document.querySelectorAll('.otp-box'));
-  boxes.forEach((box, idx) => {
-    box.addEventListener('input', (e) => {
-      const val = e.target.value.replace(/\D/g, '');
-      if (val.length > 1) {
-        const chars = val.slice(0, 6).split('');
-        chars.forEach((ch, cIdx) => {
-          appState.authOtpDigits[cIdx] = ch;
-          if (boxes[cIdx]) boxes[cIdx].value = ch;
-        });
-        boxes[Math.min(5, chars.length - 1)]?.focus();
-        return;
-      }
-      appState.authOtpDigits[idx] = val;
-      box.value = val;
-      if (val && boxes[idx + 1]) boxes[idx + 1].focus();
-    });
-
-    box.addEventListener('keydown', (e) => {
-      if (e.key === 'Backspace' && !box.value && boxes[idx - 1]) {
-        boxes[idx - 1].focus();
-      }
-    });
-
-    box.addEventListener('paste', (e) => {
-      const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 6);
-      if (pasted) {
-        e.preventDefault();
-        pasted.split('').forEach((ch, cIdx) => {
-          appState.authOtpDigits[cIdx] = ch;
-          if (boxes[cIdx]) boxes[cIdx].value = ch;
-        });
-        boxes[Math.min(5, pasted.length - 1)]?.focus();
-      }
-    });
+  document.getElementById('auth-otp-input')?.addEventListener('input', (e) => {
+    appState.authOtpValue = e.target.value.replace(/\D/g, '').slice(0, 8);
+    e.target.value = appState.authOtpValue;
   });
 
   document.getElementById('auth-otp-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const code = appState.authOtpDigits.join('');
-    if (code.length !== 6) {
-      appState.authErr = 'Please enter all 6 digits of your OTP.';
+    const code = (document.getElementById('auth-otp-input')?.value || appState.authOtpValue || '').replace(/\D/g, '');
+    if (code.length < 6) {
+      appState.authErr = 'Please enter the verification code from your email.';
       render();
       return;
     }
@@ -785,20 +742,20 @@ function bindAuthEvents() {
     appState.authErr = '';
     render();
     try {
-      const res = await api.verifyOtp(appState.authPhone, code);
+      const res = await api.verifyOtp(appState.authEmail, code);
       clearInterval(appState.otpTimerId);
       const authObj = {
-        phone: res.phone || appState.authPhone,
-        masked_phone: res.masked_phone || `+91 ••••• ${appState.authPhone.slice(-4)}`,
+        email: res.email || appState.authEmail,
+        masked_email: res.masked_email || appState.authEmail,
         session_id: res.session_id,
       };
       api.setAuthState(authObj);
       appState.auth = authObj;
       appState.authScreen = 'done';
-      showToast(`Signed in as ${authObj.masked_phone}`);
+      showToast(`Signed in as ${authObj.masked_email}`);
       await reloadUserTrips();
     } catch (err) {
-      appState.authErr = err?.message || 'Verification failed. Please check the OTP code.';
+      appState.authErr = err?.message || 'Verification failed. Please double-check the code in your email.';
       appState.authBusy = false;
       render();
     } finally {
@@ -866,7 +823,7 @@ function render() {
             appState.auth
               ? `
                 <div class="account-pill">
-                  <span>${esc(appState.auth.masked_phone || `+91 ••••• ${String(appState.auth.phone || '').slice(-4)}`)}</span>
+                  <span>${esc(appState.auth.masked_email || appState.auth.email || appState.auth.masked_phone || 'Signed In')}</span>
                   <button type="button" class="account-action-link" id="btn-signout-auth">Sign out</button>
                 </div>
               `
@@ -1418,17 +1375,17 @@ function bindShellEvents() {
   // Open + Check My Trip modal
   document.getElementById('btn-open-login')?.addEventListener('click', () => {
     appState.authErr = '';
-    appState.authScreen = 'phone';
+    appState.authScreen = 'email';
     render();
   });
 
   document.getElementById('btn-signout-auth')?.addEventListener('click', async () => {
     api.clearAuthState();
     appState.auth = null;
-    appState.authOtpDigits = ['', '', '', '', '', ''];
+    appState.authOtpValue = '';
     appState.authDemoOtp = '';
     appState.authErr = '';
-    appState.authScreen = 'phone';
+    appState.authScreen = 'email';
     showToast('Signed out.');
     render();
   });

@@ -474,6 +474,52 @@ class FogModeHandlerTests(unittest.TestCase):
             self.assertTrue(ok_body["verified"])
             self.assertTrue(ok_body["session_id"].startswith("u_"))
 
+    def test_cognito_email_otp_send_and_verify(self) -> None:
+        import handlers.api as api
+
+        fake = _make_fake_store()
+        cog_mock = MagicMock()
+        cog_mock.admin_get_user.side_effect = ClientError(
+            {"Error": {"Code": "UserNotFoundException", "Message": "not found"}}, "AdminGetUser"
+        )
+        cog_mock.initiate_auth.return_value = {"ChallengeName": "EMAIL_OTP", "Session": "cog-sess-123"}
+        cog_mock.respond_to_auth_challenge.return_value = {
+            "AuthenticationResult": {"AccessToken": "tok-abc"}
+        }
+
+        with (
+            patch.object(api, "store", fake),
+            patch.object(api, "cognito", cog_mock),
+            patch.object(api, "COGNITO_USER_POOL_ID", "ap-south-1_testpool"),
+            patch.object(api, "COGNITO_CLIENT_ID", "testclient123"),
+        ):
+            s_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "POST"}},
+                    "rawPath": "/auth/send-otp",
+                    "body": json.dumps({"email": "Traveller@Example.com"}),
+                },
+                None,
+            )
+            self.assertEqual(s_resp["statusCode"], 200)
+            s_body = json.loads(s_resp["body"])
+            self.assertEqual(s_body["delivery"], "cognito-email")
+            self.assertNotIn("otp", s_body)
+
+            v_resp = api.handler(
+                {
+                    "requestContext": {"http": {"method": "POST"}},
+                    "rawPath": "/auth/verify-otp",
+                    "body": json.dumps({"email": "traveller@example.com", "otp": "84920145"}),
+                },
+                None,
+            )
+            self.assertEqual(v_resp["statusCode"], 200)
+            v_body = json.loads(v_resp["body"])
+            self.assertTrue(v_body["verified"])
+            self.assertEqual(v_body["email"], "traveller@example.com")
+            self.assertTrue(v_body["session_id"].startswith("u_"))
+
 
 if __name__ == "__main__":
     unittest.main()

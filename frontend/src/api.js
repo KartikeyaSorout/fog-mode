@@ -213,8 +213,15 @@ export async function healthCheck() {
   return request('/health');
 }
 
-export async function sendOtp(phone) {
-  const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+export async function sendOtp(emailOrPhone) {
+  const val = String(emailOrPhone || '').trim();
+  if (val.includes('@')) {
+    return request('/auth/send-otp', {
+      method: 'POST',
+      body: { email: val.toLowerCase() },
+    });
+  }
+  const cleanPhone = val.replace(/\D/g, '').slice(-10);
   return request('/auth/send-otp', {
     method: 'POST',
     body: { phone: cleanPhone },
@@ -393,12 +400,19 @@ export async function triggerWakeupCall(payload) {
   });
 }
 
-export async function verifyOtp(phone, otp) {
-  const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
-  const cleanOtp = String(otp || '').replace(/\D/g, '').slice(0, 6);
+export async function verifyOtp(emailOrPhone, otp) {
+  const val = String(emailOrPhone || '').trim();
+  const cleanOtp = String(otp || '').replace(/\D/g, '').slice(0, 8);
+  if (val.includes('@')) {
+    return request('/auth/verify-otp', {
+      method: 'POST',
+      body: { email: val.toLowerCase(), otp: cleanOtp },
+    });
+  }
+  const cleanPhone = val.replace(/\D/g, '').slice(-10);
   return request('/auth/verify-otp', {
     method: 'POST',
-    body: { phone: cleanPhone, otp: cleanOtp },
+    body: { phone: cleanPhone, otp: cleanOtp.slice(0, 6) },
   });
 }
 
